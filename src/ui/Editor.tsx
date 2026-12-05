@@ -3,7 +3,7 @@ import { viewportSize } from '../coords/page-space'
 import { exportPdf, type ExportProblem } from '../export/export-pdf'
 import { createStore } from '../model/store'
 import type { Annotation } from '../model/types'
-import { annotatedFileName, downloadBytes } from './download'
+import { annotatedFileName, downloadBytes, flattenedFileName } from './download'
 import type { OpenFile } from './open-file'
 import { Overlay } from './Overlay'
 import { PageView } from './PageView'
@@ -25,6 +25,7 @@ export function Editor({ file, onClose }: { file: OpenFile; onClose: () => void 
   const [problems, setProblems] = useState<string[]>([])
   const [exportError, setExportError] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [flatten, setFlatten] = useState(false)
   const dirty = revision !== savedRevision
 
   async function handleDownload() {
@@ -33,9 +34,9 @@ export function Editor({ file, onClose }: { file: OpenFile; onClose: () => void 
     setProblems([])
     try {
       // Always from the original upload, never a previous export.
-      const result = await exportPdf(file.bytes, annotations)
+      const result = await exportPdf(file.bytes, annotations, { flatten })
       setProblems(result.problems.map((p) => describeProblem(p, annotations)))
-      downloadBytes(result.bytes, annotatedFileName(file.name))
+      downloadBytes(result.bytes, (flatten ? flattenedFileName : annotatedFileName)(file.name))
       setSavedRevision(revision)
     } catch (e) {
       setExportError(`Could not create the PDF: ${e instanceof Error && e.message ? e.message : 'unknown error.'}`)
@@ -138,6 +139,16 @@ export function Editor({ file, onClose }: { file: OpenFile; onClose: () => void 
           <button className="button" data-testid="zoom-in" onClick={() => setScale((s) => nextZoom(s, 1))}>+</button>
           <button className="button" data-testid="fit-width" onClick={fitWidth}>Fit width</button>
         </div>
+        <label className="flatten-option">
+          <input
+            type="checkbox"
+            data-testid="flatten-checkbox"
+            checked={flatten}
+            disabled={exporting}
+            onChange={(e) => setFlatten(e.target.checked)}
+          />
+          Flatten edits
+        </label>
         <button className="button primary" data-testid="download-button" disabled={exporting} onClick={() => void handleDownload()}>
           {exporting ? 'Preparing…' : 'Download PDF'}
         </button>
