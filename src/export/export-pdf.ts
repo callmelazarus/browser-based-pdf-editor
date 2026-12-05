@@ -1,5 +1,5 @@
 import {
-  PDFDocument, PDFHexString, PDFName, PDFPage, PDFRef, PDFString, StandardFonts,
+  PDFArray, PDFDocument, PDFHexString, PDFName, PDFPage, PDFRef, PDFString, StandardFonts,
   drawObject, popGraphicsState, pushGraphicsState,
 } from 'pdf-lib'
 import { PROTECTED_MESSAGE } from '../protected-message'
@@ -52,6 +52,7 @@ export async function exportPdf(
   const pages = doc.getPages()
   const problems: ExportProblem[] = []
   const ownAnnots = new Set<PDFPage>()
+  const ownContents = new Set<PDFPage>()
   const font = annotations.some((a) => a.type === 'text') ? await doc.embedFont(StandardFonts.Helvetica) : null
   const getFontRef = (): PDFRef => {
     if (!font) throw new Error('Helvetica was not embedded')
@@ -66,6 +67,10 @@ export async function exportPdf(
       if (ann.type === 'pen' && ann.points.length === 0) continue
       problems.push(...textProblems(ann))
       if (options.flatten) {
+        if (!ownContents.has(page)) {
+          giveOwnContents(doc, page)
+          ownContents.add(page)
+        }
         flattenAnnotation(page, appearanceXObject(doc, buildAppearance(ann), getFontRef))
         continue
       }
@@ -111,6 +116,12 @@ function textProblems(a: Annotation): ExportProblem[] {
 function giveOwnAnnots(doc: PDFDocument, page: PDFPage) {
   const cur = page.node.Annots()
   page.node.set(PDFName.of('Annots'), doc.context.obj(cur ? cur.asArray().slice() : []))
+}
+
+/** Pages may share one indirect /Contents array; drawing into it would draw on every page that shares it. */
+function giveOwnContents(doc: PDFDocument, page: PDFPage) {
+  const cur = page.node.Contents()
+  if (cur instanceof PDFArray) page.node.set(PDFName.of('Contents'), doc.context.obj(cur.asArray().slice()))
 }
 
 /** The annotation's appearance as a Form XObject, in page user space. */

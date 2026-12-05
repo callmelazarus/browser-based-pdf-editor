@@ -292,6 +292,16 @@ describe('exportPdf with flatten', () => {
     expect(await pageContent(bytes, 1)).toBe(await pageContent(withOld, 1))
   })
 
+  it('draws only on its own page when pages share one content array', async () => {
+    const doc = await PDFDocument.create()
+    const shared = doc.context.register(doc.context.obj([doc.context.register(doc.context.stream('0 0 m 10 10 l S'))]))
+    for (let i = 0; i < 2; i++) doc.addPage([200, 200]).node.set(PDFName.of('Contents'), shared)
+    const src = await doc.save()
+    const { bytes } = await exportPdf(src, [square], { flatten: true })
+    expect(await pageContent(bytes, 0)).toMatch(/\/\S+ Do/)
+    expect(await pageContent(bytes, 1)).not.toMatch(/ Do/)
+  })
+
   it('still reports text Helvetica cannot show', async () => {
     const src = await makePdf([{ width: 200, height: 200 }])
     const { problems } = await exportPdf(src, [{ ...base, id: 't', type: 'text', rect, text: 'Hi 😀', fontSize: 12 }], { flatten: true })

@@ -29,6 +29,7 @@ for (const rotate of [0, 90] as const) {
     await expect(again.getByTestId('annotation-rectangle')).toHaveCount(0)
     expect(await storedAnnotations(again)).toHaveLength(0)
     // the fill is painted by the page itself, where it was drawn
-    expect((await pixelAt(again, 0, 160, 230)).slice(0, 3)).not.toEqual([255, 255, 255])
+    // (polled: the canvas can be sized before it has finished painting)
+    await expect.poll(async () => (await pixelAt(again, 0, 160, 230)).slice(0, 3)).not.toEqual([255, 255, 255])
   })
 }
