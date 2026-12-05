@@ -1,9 +1,12 @@
-import { PDFDocument, PDFHexString, PDFName, PDFPage, PDFRef, PDFString, StandardFonts } from 'pdf-lib'
+import {
+  PDFDocument, PDFHexString, PDFName, PDFPage, PDFRef, PDFString, StandardFonts,
+  drawObject, popGraphicsState, pushGraphicsState,
+} from 'pdf-lib'
 import { PROTECTED_MESSAGE } from '../protected-message'
 import { applyMatrix, screenFrame } from '../coords/frame'
 import type { Annotation } from '../model/types'
 import { ANNOT_KEY, encodeAnnotation } from './annot-data'
-import { buildAppearance } from '../shapes/appearance'
+import { buildAppearance, type Appearance } from '../shapes/appearance'
 import { loadHelvetica } from '../text/helvetica'
 import { layoutTextBox } from '../text/layout'
 import { findUnsupportedChars, sanitizeText } from '../text/winansi'
@@ -14,6 +17,11 @@ export interface ExportProblem {
   page: number
   severity: 'warning' | 'error'
   message: string
+}
+
+export interface ExportOptions {
+  /** Draw the annotations into the page content instead of writing annotation objects. */
+  flatten?: boolean
 }
 
 export interface ExportResult {
@@ -27,7 +35,11 @@ const SUBTYPES = {
 } as const
 
 /** Never mutates `original`. Per-annotation failures are reported in `problems`; the rest are still written. */
-export async function exportPdf(original: Uint8Array, annotations: readonly Annotation[]): Promise<ExportResult> {
+export async function exportPdf(
+  original: Uint8Array,
+  annotations: readonly Annotation[],
+  options: ExportOptions = {},
+): Promise<ExportResult> {
   await loadHelvetica()
   let doc: PDFDocument
   try {
@@ -53,6 +65,10 @@ export async function exportPdf(original: Uint8Array, annotations: readonly Anno
       // A pen stroke with no points has nothing to draw; writing it would leave a degenerate annotation.
       if (ann.type === 'pen' && ann.points.length === 0) continue
       problems.push(...textProblems(ann))
+      if (options.flatten) {
+        flattenAnnotation(page, appearanceXObject(doc, buildAppearance(ann), getFontRef))
+        continue
+      }
       if (!ownAnnots.has(page)) {
         giveOwnAnnots(doc, page)
         ownAnnots.add(page)
@@ -97,9 +113,9 @@ function giveOwnAnnots(doc: PDFDocument, page: PDFPage) {
   page.node.set(PDFName.of('Annots'), doc.context.obj(cur ? cur.asArray().slice() : []))
 }
 
-function addAnnotation(doc: PDFDocument, page: PDFPage, a: Annotation, getFontRef: () => PDFRef) {
+/** The annotation's appearance as a Form XObject, in page user space. */
+function appearanceXObject(doc: PDFDocument, ap: Appearance, getFontRef: () => PDFRef): PDFRef {
   const ctx = doc.context
-  const ap = buildAppearance(a)
 
   const gs: Record<string, string | number> = { Type: 'ExtGState', CA: ap.opacity, ca: ap.opacity }
   if (ap.blendMultiply) gs.BM = 'Multiply'
@@ -107,7 +123,22 @@ function addAnnotation(doc: PDFDocument, page: PDFPage, a: Annotation, getFontRe
   if (ap.usesFont) resourceDict.set(PDFName.of('Font'), ctx.obj({ F1: getFontRef() }))
   const resources = resourceDict
   const stream = ctx.stream(ap.content, { Type: 'XObject', Subtype: 'Form', BBox: ap.bbox, Resources: resources })
-  const apRef = ctx.register(stream)
+  return ctx.register(stream)
+}
+
+/**
+ * Draws the appearance into the page content. pdf-lib wraps a loaded page's existing content in
+ * q/Q the first time the page is changed, so graphics state the page leaves behind cannot move it.
+ */
+function flattenAnnotation(page: PDFPage, xobject: PDFRef) {
+  const name = page.node.newXObject('Flat', xobject)
+  page.pushOperators(pushGraphicsState(), drawObject(name), popGraphicsState())
+}
+
+function addAnnotation(doc: PDFDocument, page: PDFPage, a: Annotation, getFontRef: () => PDFRef) {
+  const ctx = doc.context
+  const ap = buildAppearance(a)
+  const apRef = appearanceXObject(doc, ap, getFontRef)
 
   const dict = ctx.obj({
     Type: 'Annot',

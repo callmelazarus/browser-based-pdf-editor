@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { PDFDict, PDFDocument, PDFName, PDFStream, PDFString } from 'pdf-lib'
+import { PDFArray, PDFContentStream, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream, PDFString, decodePDFRawStream } from 'pdf-lib'
 import { makePdf } from '../../tests/helpers/makePdf'
 import type { Annotation } from '../model/types'
 import { makeEncryptedPdf } from '../../tests/helpers/makeEncryptedPdf'
+import { ANNOT_KEY } from './annot-data'
 import { exportPdf } from './export-pdf'
 
 const base = { page: 0, pageRotation: 0 as const, color: { r: 1, g: 0, b: 0 }, opacity: 0.5 }
@@ -232,5 +233,69 @@ describe('QuadPoints on rotated pages', () => {
     await expect(exportPdf(source, one({ ...base, id: 'a', type: 'rectangle', strokeWidth: 2, rect }))).rejects.toThrow(
       'This PDF is protected and cannot be annotated here.',
     )
+  })
+})
+
+async function pageContent(bytes: Uint8Array, pageIndex = 0): Promise<string> {
+  const doc = await PDFDocument.load(bytes)
+  const contents = doc.getPage(pageIndex).node.Contents()
+  const streams = contents instanceof PDFArray ? contents.asArray().map((r) => doc.context.lookup(r)) : [contents]
+  const dec = new TextDecoder('latin1')
+  return streams
+    .map((s) => {
+      if (s instanceof PDFRawStream) return dec.decode(decodePDFRawStream(s).decode())
+      if (s instanceof PDFContentStream || s instanceof PDFStream) return dec.decode(s.getContents())
+      return ''
+    })
+    .join('\n')
+}
+
+describe('exportPdf with flatten', () => {
+  const square: Annotation = { ...base, id: 'r', type: 'rectangle', strokeWidth: 2, rect }
+
+  it('draws edits into the page and writes no annotations', async () => {
+    const src = await makePdf([{ width: 200, height: 200 }])
+    const { bytes, problems } = await exportPdf(src, [square], { flatten: true })
+    expect(problems).toEqual([])
+    expect((await readAnnots(bytes)).dicts).toEqual([])
+    expect(await pageContent(bytes)).toMatch(/\/\S+ Do/)
+    expect(new TextDecoder('latin1').decode(bytes)).not.toContain(ANNOT_KEY)
+  })
+
+  it('keeps the highlight multiply blend in the drawn XObject', async () => {
+    const src = await makePdf([{ width: 200, height: 200 }])
+    const { bytes } = await exportPdf(src, [{ ...base, id: 'h', type: 'highlight', rect }], { flatten: true })
+    const doc = await PDFDocument.load(bytes)
+    const xobjects = doc.getPage(0).node.Resources()!.lookup(PDFName.of('XObject'), PDFDict)
+    const drawn = xobjects.values().map((v) => doc.context.lookup(v, PDFStream))
+    expect(drawn.some((s) => s.dict.toString().includes('/BM /Multiply'))).toBe(true)
+  })
+
+  it('isolates the page’s own graphics state from the flattened drawing', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([200, 200])
+    page.node.set(PDFName.of('Contents'), doc.context.register(doc.context.stream('2 0 0 2 0 0 cm')))
+    const src = await doc.save()
+    const content = await pageContent((await exportPdf(src, [square], { flatten: true })).bytes)
+    const cm = content.indexOf('2 0 0 2 0 0 cm')
+    const close = content.indexOf('Q', cm)
+    expect(content.trimStart().startsWith('q')).toBe(true)
+    expect(close).toBeGreaterThan(cm)
+    expect(content.search(/\/\S+ Do/)).toBeGreaterThan(close)
+  })
+
+  it('leaves annotations already in the file and pages without edits untouched', async () => {
+    const src = await makePdf([{ width: 200, height: 200 }, { width: 200, height: 200 }])
+    const withOld = (await exportPdf(src, [{ ...square, id: 'old' }])).bytes
+    const { bytes } = await exportPdf(withOld, [square], { flatten: true })
+    expect((await readAnnots(bytes, 0)).dicts.map(nm)).toEqual(['old'])
+    expect(await pageContent(bytes, 1)).toBe(await pageContent(withOld, 1))
+  })
+
+  it('still reports text Helvetica cannot show', async () => {
+    const src = await makePdf([{ width: 200, height: 200 }])
+    const { problems } = await exportPdf(src, [{ ...base, id: 't', type: 'text', rect, text: 'Hi 😀', fontSize: 12 }], { flatten: true })
+    expect(problems.map((p) => p.severity)).toContain('warning')
+    expect(problems[0].message).toContain('😀')
   })
 })
