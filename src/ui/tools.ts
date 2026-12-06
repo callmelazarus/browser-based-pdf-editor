@@ -15,8 +15,6 @@ const stroke = (color: Rgb, strokeWidth = 2): StyleDefaults => ({ color, opacity
 
 export const DEFAULT_STYLES: ToolStyles = {
   highlight: { color: { r: 1, g: 0.92, b: 0 }, opacity: 0.5, strokeWidth: 0, fontSize: 14, fill: null },
-  underline: stroke(RED),
-  strikeout: stroke(RED),
   rectangle: stroke(RED),
   ellipse: stroke(RED),
   line: stroke(RED),
@@ -76,8 +74,6 @@ export function draftToAnnotation(
       if (Math.hypot(dx, dy) < MIN_DRAG_PX) return null
       return { ...base, type: d.tool, from: toUser(d.start), to: toUser(d.current), strokeWidth: style.strokeWidth }
     case 'highlight':
-    case 'underline':
-    case 'strikeout':
     case 'rectangle':
     case 'ellipse': {
       if (dx < MIN_DRAG_PX || dy < MIN_DRAG_PX) return null

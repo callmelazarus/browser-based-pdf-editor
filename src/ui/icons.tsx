@@ -11,18 +11,6 @@ const PATHS: Record<IconName, ReactElement> = {
       <path d="M4 21h8" />
     </>
   ),
-  underline: (
-    <>
-      <path d="M7 4v8a5 5 0 0010 0V4" />
-      <path d="M5 21h14" />
-    </>
-  ),
-  strikeout: (
-    <>
-      <path d="M17 7c-1-2-3-3-5-3-3 0-5 1.5-5 3.5S9 11 12 12s5 2 5 4.5S15 20 12 20c-2 0-4-1-5-3" />
-      <path d="M4 12h16" />
-    </>
-  ),
   rectangle: <rect x="4" y="6" width="16" height="12" rx="1" />,
   ellipse: <ellipse cx="12" cy="12" rx="8" ry="6" />,
   line: <path d="M5 19L19 5" />,

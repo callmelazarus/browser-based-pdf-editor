@@ -10,8 +10,6 @@ const base = { page: 0, pageRotation: 90 as const, color: { r: 1, g: 0, b: 0 }, 
 const rect = { x: 10, y: 20, width: 100, height: 50 }
 const all: Annotation[] = [
   { ...base, id: 'h', type: 'highlight', rect },
-  { ...base, id: 'u', type: 'underline', strokeWidth: 2, rect },
-  { ...base, id: 's', type: 'strikeout', strokeWidth: 2, rect },
   { ...base, id: 'r', type: 'rectangle', strokeWidth: 3, rect, fill: { r: 0, g: 0, b: 1 } },
   { ...base, id: 'e', type: 'ellipse', strokeWidth: 2, rect, fill: { r: 0, g: 1, b: 0 } },
   { ...base, id: 'l', type: 'line', strokeWidth: 2, from: { x: 0, y: 0 }, to: { x: 50, y: 50 } },
@@ -48,7 +46,7 @@ describe('extractOwnAnnotations', () => {
     const foreign = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Square', Rect: [0, 0, 10, 10] }))
     doc.getPage(0).node.addAnnot(foreign)
     const withForeign = await doc.save()
-    const { bytes } = await exportPdf(withForeign, [all[3]])
+    const { bytes } = await exportPdf(withForeign, [all[1]])
     const out = await extractOwnAnnotations(bytes)
     expect(out.annotations).toHaveLength(1)
     expect(await annotsOn(out.bytes)).toBe(1)
@@ -58,7 +56,7 @@ describe('extractOwnAnnotations', () => {
 
   it('keeps entries whose stored data is malformed in the page', async () => {
     const src = await makePdf([{ width: 200, height: 200 }])
-    const { bytes } = await exportPdf(src, [all[3]])
+    const { bytes } = await exportPdf(src, [all[1]])
     const doc = await PDFDocument.load(bytes)
     const arr = doc.getPage(0).node.Annots()!
     const dict = doc.context.lookup(arr.get(0), PDFDict)
@@ -69,9 +67,15 @@ describe('extractOwnAnnotations', () => {
 })
 
 describe('decodeAnnotation', () => {
-  const good = encodeAnnotation(all[3])
+  const good = encodeAnnotation(all[1])
   it('round-trips and takes id and page from the caller', () => {
-    expect(decodeAnnotation(good, 'new', 4)).toEqual({ ...all[3], id: 'new', page: 4 })
+    expect(decodeAnnotation(good, 'new', 4)).toEqual({ ...all[1], id: 'new', page: 4 })
+  })
+  it('no longer recognises underline or strikeout from older downloads, so they stay in the page', () => {
+    for (const type of ['underline', 'strikeout']) {
+      const old = { v: 1, type, ...base, rect, strokeWidth: 2 }
+      expect(decodeAnnotation(JSON.stringify(old), 'x', 0)).toBeNull()
+    }
   })
   it('rejects bad versions, shapes and values', () => {
     const mutate = (f: (o: Record<string, unknown>) => void) => {

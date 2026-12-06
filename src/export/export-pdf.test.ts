@@ -44,8 +44,6 @@ describe('exportPdf', () => {
     const source = await makePdf([{ width: 612, height: 792 }])
     const annotations: Annotation[] = [
       { ...base, id: 'h', type: 'highlight', rect },
-      { ...base, id: 'u', type: 'underline', strokeWidth: 2, rect },
-      { ...base, id: 's', type: 'strikeout', strokeWidth: 2, rect },
       { ...base, id: 'r', type: 'rectangle', strokeWidth: 2, rect },
       { ...base, id: 'e', type: 'ellipse', strokeWidth: 2, rect },
       { ...base, id: 'l', type: 'line', strokeWidth: 2, from: { x: 0, y: 0 }, to: { x: 50, y: 50 } },
@@ -57,9 +55,9 @@ describe('exportPdf', () => {
     expect(problems).toEqual([])
     const { dicts } = await readAnnots(bytes)
     expect(dicts.map(subtype)).toEqual([
-      'Highlight', 'Underline', 'StrikeOut', 'Square', 'Circle', 'Line', 'Line', 'Ink', 'FreeText',
+      'Highlight', 'Square', 'Circle', 'Line', 'Line', 'Ink', 'FreeText',
     ])
-    expect(dicts.map(nm)).toEqual(['h', 'u', 's', 'r', 'e', 'l', 'a', 'p', 't'])
+    expect(dicts.map(nm)).toEqual(['h', 'r', 'e', 'l', 'a', 'p', 't'])
     for (const d of dicts) expect(apText(d).length).toBeGreaterThan(0)
   })
 
@@ -186,11 +184,7 @@ describe('QuadPoints on rotated pages', () => {
   for (const [rot, expected] of cases) {
     it(`derives QuadPoints from the screen frame at rotation ${rot}`, async () => {
       const source = await makePdf([{ width: 612, height: 792, rotate: rot }])
-      const types = ['highlight', 'underline', 'strikeout'] as const
-      const anns: Annotation[] = types.map((type) =>
-        type === 'highlight'
-          ? { ...base, id: type, pageRotation: rot, type, rect: r }
-          : { ...base, id: type, pageRotation: rot, type, strokeWidth: 2, rect: r })
+      const anns: Annotation[] = [{ ...base, id: 'highlight', pageRotation: rot, type: 'highlight', rect: r }]
       const { bytes } = await exportPdf(source, anns)
       const { dicts } = await readAnnots(bytes)
       for (const d of dicts) {
@@ -199,17 +193,6 @@ describe('QuadPoints on rotated pages', () => {
       }
     })
   }
-
-  it('puts the underline edge on the QuadPoints bottom edge at rotation 90', async () => {
-    const source = await makePdf([{ width: 612, height: 792, rotate: 90 }])
-    const { bytes } = await exportPdf(source, one({ ...base, id: 'u', pageRotation: 90, type: 'underline', strokeWidth: 2, rect: r }))
-    const { dicts } = await readAnnots(bytes)
-    // AP matrix 0 1 -1 0 110 20; line at local y=1 -> page x = 110 - 1 = 109, running along page y.
-    // QuadPoints bottom edge (BL,BR) is page x=110, the same edge.
-    expect(apText(dicts[0]!)).toContain('0 1 -1 0 110 20 cm')
-    expect(apText(dicts[0]!)).toContain('0 1 m')
-    expect(dicts[0]!.lookup(PDFName.of('QuadPoints'))!.toString()).toContain('110 20 110 70 ]')
-  })
 
   it('does not leak an annotation onto another page that shares the same indirect /Annots array', async () => {
     const src = await PDFDocument.create()

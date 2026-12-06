@@ -1,6 +1,6 @@
 # PDF Annotator
 
-A browser-based tool for marking up PDFs. Open a PDF, add highlights, underlines, strikethrough, rectangles, ellipses, lines, arrows, freehand pen strokes and text boxes, then download a PDF containing real PDF annotations. Everything runs in your browser; your file is never uploaded.
+A browser-based tool for marking up PDFs. Open a PDF, add highlights, rectangles, ellipses, lines, arrows, freehand pen strokes and text boxes, then download a PDF containing real PDF annotations. Everything runs in your browser; your file is never uploaded.
 
 **Live site: https://browser-based-pdf-editor.vercel.app/**
 
@@ -43,7 +43,7 @@ Automated tests render with pdf.js only. Before announcing a change to export, a
 3. Text boxes show the right text, upright, with no background fill.
 4. Arrowheads and pen strokes look like they did in the editor.
 5. Opacity: draw a 50% opacity highlight over text. Its darkness is the same in all three viewers and not noticeably lighter than in the app. The exporter writes the opacity both as the annotation's `/CA` and inside the appearance stream's ExtGState; a viewer that multiplies the two would show 25%. If one does, the one-line fix is in `src/export/export-pdf.ts`: set the appearance stream's `GS0` `ca`/`CA` to 1 and keep `/CA` in the dictionary, or drop the dictionary `/CA`.
-6. Underline and strikethrough on a rotated page (`/Rotate 90`): the line sits along the same edge of the dragged rectangle in all three viewers (the QuadPoints are derived from the screen frame).
+6. A highlight on a rotated page (`/Rotate 90`) sits over the same area as the dragged rectangle in all three viewers (the QuadPoints are derived from the screen frame).
 7. A text box containing curly quotes and an accented letter (for example `“café” it’s`) renders all of those characters in all three viewers.
 
 Report any viewer that differs; text-box (FreeText) rendering is the most likely place.

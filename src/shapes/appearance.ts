@@ -32,18 +32,6 @@ export function buildAppearance(a: Annotation): Appearance {
         content: ['/GS0 gs', rgb(a.color, false), `${n(r.x)} ${n(r.y)} ${n(r.width)} ${n(r.height)} re`, 'f'].join('\n'),
       }
     }
-    case 'underline':
-    case 'strikeout': {
-      const f = screenFrame(a.rect, a.pageRotation)
-      const v = a.type === 'underline' ? a.strokeWidth / 2 : f.height / 2
-      return {
-        ...base, bbox: rectBBox(a.rect),
-        content: [
-          '/GS0 gs', rgb(a.color, true), `${n(a.strokeWidth)} w`, `${f.matrix.map(n).join(' ')} cm`,
-          `0 ${n(v)} m`, `${n(f.width)} ${n(v)} l`, 'S',
-        ].join('\n'),
-      }
-    }
     case 'rectangle': {
       const { x, y, width, height } = a.rect
       const i = a.strokeWidth / 2

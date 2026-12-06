@@ -39,18 +39,6 @@ describe('buildAppearance', () => {
     expect(ap.content.endsWith('h\nB')).toBe(true)
   })
 
-  it('draws underline along the bottom and strikeout through the middle of the screen frame', () => {
-    const under = buildAppearance({ ...base, type: 'underline', strokeWidth: 2, rect })
-    expect(under.content).toBe('/GS0 gs\n1 0 0 RG\n2 w\n1 0 0 1 10 20 cm\n0 1 m\n100 1 l\nS')
-    const strike = buildAppearance({ ...base, type: 'strikeout', strokeWidth: 2, rect })
-    expect(strike.content).toContain('0 25 m\n100 25 l')
-  })
-
-  it('rotates the underline frame on a rotated page', () => {
-    const ap = buildAppearance({ ...base, pageRotation: 90, type: 'underline', strokeWidth: 2, rect })
-    expect(ap.content).toContain('0 1 -1 0 110 20 cm\n0 1 m\n50 1 l')
-  })
-
   it('pads a line bbox by the stroke width and grows it for an arrowhead', () => {
     const from = { x: 0, y: 0 }
     const to = { x: 100, y: 0 }

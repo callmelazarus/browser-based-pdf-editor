@@ -68,13 +68,6 @@ function renderBody(a: Annotation, g: PageGeometry, s: number): ReactNode {
       const r = vp(a.rect)
       return <rect {...r} fill={color} fillOpacity={a.opacity} style={{ mixBlendMode: 'multiply' }} />
     }
-    case 'underline':
-    case 'strikeout': {
-      const r = vp(a.rect)
-      const sw = a.strokeWidth * s
-      const y = a.type === 'underline' ? r.y + r.height - sw / 2 : r.y + r.height / 2
-      return <line x1={r.x} x2={r.x + r.width} y1={y} y2={y} stroke={color} strokeWidth={sw} strokeOpacity={a.opacity} />
-    }
     case 'rectangle': {
       const r = vp(a.rect)
       const sw = a.strokeWidth * s

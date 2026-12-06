@@ -5,7 +5,7 @@ import { controlsFor } from './style'
 import type { StyleDefaults } from './tools'
 
 const LABELS: Record<AnnotationType, string> = {
-  highlight: 'Highlight', underline: 'Underline', strikeout: 'Strikethrough', rectangle: 'Rectangle',
+  highlight: 'Highlight', rectangle: 'Rectangle',
   ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', pen: 'Pen', text: 'Text box',
 }
 

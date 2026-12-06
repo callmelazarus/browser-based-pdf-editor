@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
   await openPdfInApp(page, await makePdf([{ width: 612, height: 792 }]))
 })
 
-for (const tool of ['highlight', 'underline', 'strikeout', 'rectangle', 'ellipse', 'line', 'arrow'] as const) {
+for (const tool of ['highlight', 'rectangle', 'ellipse', 'line', 'arrow'] as const) {
   test(`draws a ${tool}`, async ({ page }) => {
     await page.getByTestId(`tool-${tool}`).click()
     await dragOnPage(page, [100, 200], [300, 260])

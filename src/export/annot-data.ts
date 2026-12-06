@@ -57,11 +57,6 @@ export function decodeAnnotation(json: string, id: string, page: number): Annota
       const r = rect(raw.rect)
       return r ? { ...base, type: 'highlight', rect: r } : null
     }
-    case 'underline':
-    case 'strikeout': {
-      const r = rect(raw.rect)
-      return r && strokeWidth !== null ? { ...base, type: raw.type, rect: r, strokeWidth } : null
-    }
     case 'rectangle':
     case 'ellipse': {
       const r = rect(raw.rect)

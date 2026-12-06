@@ -7,8 +7,6 @@ const GROUPS: { label: string | null; tools: { id: Tool; label: string }[] }[] =
     label: 'Markup',
     tools: [
       { id: 'highlight', label: 'Highlight' },
-      { id: 'underline', label: 'Underline' },
-      { id: 'strikeout', label: 'Strikethrough' },
     ],
   },
   {

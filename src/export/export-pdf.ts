@@ -30,7 +30,7 @@ export interface ExportResult {
 }
 
 const SUBTYPES = {
-  highlight: 'Highlight', underline: 'Underline', strikeout: 'StrikeOut', rectangle: 'Square',
+  highlight: 'Highlight', rectangle: 'Square',
   ellipse: 'Circle', line: 'Line', arrow: 'Line', pen: 'Ink', text: 'FreeText',
 } as const
 
@@ -168,9 +168,7 @@ function addAnnotation(doc: PDFDocument, page: PDFPage, a: Annotation, getFontRe
 function typeFields(a: Annotation): Record<string, unknown> {
   const color = [a.color.r, a.color.g, a.color.b]
   switch (a.type) {
-    case 'highlight':
-    case 'underline':
-    case 'strikeout': {
+    case 'highlight': {
       // Top-left, top-right, bottom-left, bottom-right as seen on screen (the order Acrobat and
       // Preview expect), mapped to user space so rotated pages agree with the appearance stream.
       const f = screenFrame(a.rect, a.pageRotation)
