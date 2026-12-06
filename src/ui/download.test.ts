@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { annotatedFileName } from './download'
+import { annotatedFileName, flattenedFileName } from './download'
 
 describe('annotatedFileName', () => {
   it('adds -annotated before the extension', () => {
@@ -9,5 +9,13 @@ describe('annotatedFileName', () => {
   it('handles names without an extension or with only an extension', () => {
     expect(annotatedFileName('report')).toBe('report-annotated.pdf')
     expect(annotatedFileName('.pdf')).toBe('document-annotated.pdf')
+  })
+})
+
+describe('flattenedFileName', () => {
+  it('adds -flattened before the extension', () => {
+    expect(flattenedFileName('report.pdf')).toBe('report-flattened.pdf')
+    expect(flattenedFileName('Report.PDF')).toBe('Report-flattened.pdf')
+    expect(flattenedFileName('.pdf')).toBe('document-flattened.pdf')
   })
 })

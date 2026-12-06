@@ -66,6 +66,11 @@ export async function downloadAnnotated(page: Page): Promise<Uint8Array> {
   return new Uint8Array(await readFile((await download.path())!))
 }
 
+export async function downloadWithName(page: Page): Promise<{ bytes: Uint8Array; filename: string }> {
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('download-button').click()])
+  return { bytes: new Uint8Array(await readFile((await download.path())!)), filename: download.suggestedFilename() }
+}
+
 export type Pixel = [number, number, number, number]
 
 /** Reads one pixel of a page canvas. x and y are CSS pixels from the page's top-left. */
