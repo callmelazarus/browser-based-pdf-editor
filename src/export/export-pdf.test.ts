@@ -522,6 +522,83 @@ describe('exportPdf with redaction', () => {
     })
   }
 
+  /** A TrueType font with an embedded font program, as most real files have. */
+  function embeddedFont(ctx: PDFDocument['context'], base: string) {
+    const file = ctx.register(ctx.stream('glyph data', { Length1: 10 }))
+    const descriptor = ctx.register(ctx.obj({ Type: 'FontDescriptor', FontName: base, FontFile2: file }))
+    return ctx.register(ctx.obj({ Type: 'Font', Subtype: 'TrueType', BaseFont: base, FontDescriptor: descriptor }))
+  }
+
+  async function page1Resources(bytes: Uint8Array) {
+    const doc = await PDFDocument.load(bytes)
+    const res = doc.getPage(1).node.Resources()!
+    const keys = (kind: string) => (res.lookupMaybe(PDFName.of(kind), PDFDict)?.keys() ?? []).map((k) => k.decodeText()).sort()
+    return { res, keys }
+  }
+
+  it('keeps what a form with no resources of its own uses from the page that draws it', async () => {
+    const doc = await PDFDocument.create()
+    const ctx = doc.context
+    const secret = ctx.register(ctx.stream('BT 10 10 Td (SECRET-FORMX) Tj ET', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 200] }))
+    const image = ctx.register(ctx.stream('pixels', { Type: 'XObject', Subtype: 'Image', Width: 1, Height: 1, ColorSpace: 'DeviceGray', BitsPerComponent: 8 }))
+    // No /Resources: it uses F1 and Im1 from the page it is drawn on.
+    const legacy = ctx.register(ctx.stream('BT /F1 12 Tf 10 10 Td (PUBLIC-LEGACY) Tj ET /Im1 Do', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 200] }))
+    const res = ctx.register(ctx.obj({ XObject: { Fm0: secret, Fm2: legacy, Im1: image }, Font: { F1: embeddedFont(ctx, 'Shared') } }))
+    const [p0, p1] = [doc.addPage([200, 200]), doc.addPage([200, 200])]
+    p0.node.set(PDFName.of('Contents'), ctx.register(ctx.stream('/Fm0 Do')))
+    p1.node.set(PDFName.of('Contents'), ctx.register(ctx.stream('/Fm2 Do')))
+    for (const p of [p0, p1]) p.node.set(PDFName.of('Resources'), res)
+    const src = await doc.save()
+    expect(await allTextOf(src)).toContain('SECRET-FORMX')
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    expect(await allTextOf(bytes)).not.toContain('SECRET-FORMX')
+    const { keys } = await page1Resources(bytes)
+    expect(keys('XObject')).toEqual(['Fm2', 'Im1'])
+    expect(keys('Font')).toEqual(['F1'])
+    expect(await pageContent(bytes, 1)).toBe(await pageContent(src, 1))
+  })
+
+  it('keeps default colour spaces, which content uses without naming them, and colour profiles', async () => {
+    const doc = await PDFDocument.create()
+    const ctx = doc.context
+    const secret = ctx.register(ctx.stream('BT 10 10 Td (SECRET-FORMX) Tj ET', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 200] }))
+    // DefaultRGB's tint transform is a stream the redacted page reaches too; CS0 (an ICC profile) is
+    // listed but not used by page 1, and a profile is colour data, so it is not removed either.
+    const tint = ctx.register(ctx.stream('{ }', { FunctionType: 4, Domain: [0, 1, 0, 1, 0, 1], Range: [0, 1, 0, 1, 0, 1] }))
+    const icc = ctx.register(ctx.stream('profile', { N: 3 }))
+    const res = ctx.register(ctx.obj({
+      XObject: { Fm0: secret },
+      ColorSpace: { DefaultRGB: ['DeviceN', ['R', 'G', 'B'], 'DeviceRGB', tint], CS0: ['ICCBased', icc] },
+    }))
+    const [p0, p1] = [doc.addPage([200, 200]), doc.addPage([200, 200])]
+    p0.node.set(PDFName.of('Contents'), ctx.register(ctx.stream('/Fm0 Do')))
+    p1.node.set(PDFName.of('Contents'), ctx.register(ctx.stream('1 0 0 rg 0 0 10 10 re f')))
+    for (const p of [p0, p1]) p.node.set(PDFName.of('Resources'), res)
+    const src = await doc.save()
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    expect(await allTextOf(bytes)).not.toContain('SECRET-FORMX')
+    expect((await page1Resources(bytes)).keys('ColorSpace')).toEqual(['CS0', 'DefaultRGB'])
+  })
+
+  it('leaves another page’s resources alone when it only shares fonts with the redacted page', async () => {
+    const doc = await PDFDocument.create()
+    const ctx = doc.context
+    const [f1, f2] = [embeddedFont(ctx, 'Body'), embeddedFont(ctx, 'Head')]
+    const secret = ctx.register(ctx.stream('BT /F1 12 Tf 10 10 Td (SECRET-FORMX) Tj ET', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 200] }))
+    const [p0, p1] = [doc.addPage([200, 200]), doc.addPage([200, 200])]
+    p0.node.set(PDFName.of('Resources'), ctx.obj({ Font: { F1: f1, F2: f2 }, XObject: { Fm0: secret } }))
+    p0.node.set(PDFName.of('Contents'), ctx.register(ctx.stream('/Fm0 Do BT /F2 12 Tf (SECRET-HEAD) Tj ET')))
+    // Page 1 lists F2 without drawing with it: still not ours to remove.
+    p1.node.set(PDFName.of('Resources'), ctx.obj({ Font: { F1: f1, F2: f2 } }))
+    p1.node.set(PDFName.of('Contents'), ctx.register(ctx.stream('BT /F1 12 Tf 10 10 Td (PUBLIC-BODY) Tj ET')))
+    const src = await doc.save()
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    expect(await allTextOf(bytes)).not.toContain('SECRET-')
+    const before = (await PDFDocument.load(src)).getPage(1).node.Resources()!.toString()
+    expect((await page1Resources(bytes)).res.toString()).toBe(before)
+    expect(await pageContent(bytes, 1)).toBe(await pageContent(src, 1))
+  })
+
   it('refuses to export when it cannot tell what another page sharing the resources draws', async () => {
     const src = await sharedResourcesPdf('shared', 'JBIG2Decode')
     await expect(exportPdf(src, [box(0)], redacting(0))).rejects.toThrow(/could not read page 2/)

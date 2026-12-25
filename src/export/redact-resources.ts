@@ -5,9 +5,9 @@ import type { PDFContext, PDFDocument, PDFObject, PDFPage } from 'pdf-lib'
  * A redacted page's resources (forms, images, fonts...) can be shared: one Resources dictionary listed
  * by several pages, inherited from the page tree, reused as a form's resources or as the form defaults.
  * Anything still listed there stays reachable, so `removeUnreachable` would keep it even if no other
- * page draws it. These helpers find what the redacted pages' resources held, make every holder of
- * resources that still lists any of it keep only the names its own content uses, and check afterwards
- * that whatever is left is really drawn somewhere else.
+ * page draws it. These helpers find what the redacted pages' resources held, remove from every other
+ * holder of resources the entries that reach it and that the holder cannot be using, and check
+ * afterwards that whatever is left is drawn somewhere else.
  */
 
 /** Resource categories whose entries are named in content streams. */
@@ -24,7 +24,13 @@ const isPageTreeNode = (d: PDFDict) => {
   return type === 'Page' || type === 'Pages'
 }
 
-/** Streams of every indirect object reachable from the given redacted pages' resources. */
+/**
+ * Font programs and their maps, and ICC colour profiles: glyph and colour data, not page text. A font
+ * shared with other pages is normal, so they are not treated as something a redacted page held.
+ */
+const GLYPH_KEYS = new Set(['FontFile', 'FontFile2', 'FontFile3', 'ToUnicode', 'CIDSet', 'CIDToGIDMap'])
+
+/** Streams reachable from the given redacted pages' resources, except font programs and colour profiles. */
 export function resourceStreamsOf(doc: PDFDocument, pages: Iterable<PDFPage>): Map<string, PDFRef> {
   const out = new Map<string, PDFRef>()
   for (const page of pages) {
@@ -34,7 +40,10 @@ export function resourceStreamsOf(doc: PDFDocument, pages: Iterable<PDFPage>): M
   return out
 }
 
-/** Visits every indirect object reachable from `start`, without walking into the page tree. */
+/**
+ * Visits every indirect object reachable from `start`, without walking into the page tree, font
+ * programs or ICC profiles.
+ */
 function reach(ctx: PDFContext, start: PDFObject, visit: (ref: PDFRef, obj: PDFObject) => void) {
   const seen = new Set<string>()
   const stack: PDFObject[] = [start]
@@ -48,9 +57,12 @@ function reach(ctx: PDFContext, start: PDFObject, visit: (ref: PDFRef, obj: PDFO
       visit(value, obj)
       stack.push(obj)
     } else if (value instanceof PDFDict) {
-      if (!isPageTreeNode(value)) stack.push(...value.values())
+      if (isPageTreeNode(value)) continue
+      for (const [k, v] of value.entries()) if (!GLYPH_KEYS.has(k.decodeText())) stack.push(v)
     } else if (value instanceof PDFArray) {
-      stack.push(...value.asArray())
+      const items = value.asArray()
+      const first = items[0]
+      if (!(first instanceof PDFName && first.decodeText() === 'ICCBased')) stack.push(...items)
     } else if (value instanceof PDFStream) {
       stack.push(value.dict)
     }
@@ -78,23 +90,25 @@ export function stopInheritingResources(doc: PDFDocument) {
 }
 
 /**
- * Walks the document from the trailer, treating each holder of resources (a page, a form, a tiling
- * pattern, a Type 3 font) as using only the resource names its content mentions. With `prune`, a
- * holder that lists something from `suspects` gets a new Resources holding only the names it uses
- * (never edited in place: a Resources dictionary may be shared). Without, it only collects what is
- * used. Returns the tags of the indirect objects reached. Throws if it cannot read a content stream
- * it needs to decide.
+ * Walks the document from the trailer. In each holder of resources (a page, a form, a tiling pattern,
+ * a Type 3 font) a resource entry counts as unused only if all of these hold: it reaches something in
+ * `suspects`, its name is not mentioned in the holder's content nor in the content of a form, pattern
+ * or Type 3 font it draws that has no resources of its own (those use the holder's), and it is not a
+ * Default* colour space (used without being named). Everything else is followed. With `prune`, a
+ * holder with unused entries gets a new Resources without them (never edited in place: a Resources
+ * dictionary may be shared). Returns the tags of the indirect objects reached. Throws if it cannot
+ * read a content stream it needs to decide.
  */
 export function walkUsed(doc: PDFDocument, suspects: Map<string, PDFRef>, prune: boolean): Set<string> {
   const ctx = doc.context
   const pageNumbers = new Map<PDFDict, number>(doc.getPages().map((p, i) => [p.node, i + 1]))
-  const memo = new Map<PDFDict, boolean>()
-  const listsSuspect = (res: PDFDict) => {
-    let hit = memo.get(res)
+  const memo = new Map<PDFObject, boolean>()
+  const reachesSuspect = (value: PDFObject) => {
+    let hit = memo.get(value)
     if (hit === undefined) {
       hit = false
-      reach(ctx, res, (ref) => { if (suspects.has(ref.tag)) hit = true })
-      memo.set(res, hit)
+      reach(ctx, value, (ref) => { if (suspects.has(ref.tag)) hit = true })
+      memo.set(value, hit)
     }
     return hit
   }
@@ -128,20 +142,21 @@ export function walkUsed(doc: PDFDocument, suspects: Map<string, PDFRef>, prune:
     let res = resKey ? dict.lookupMaybe(PDFName.of(resKey), PDFDict) : undefined
     for (const [k, v] of dict.entries()) if (!res || k.decodeText() !== resKey) stack.push(v)
     if (!res || !resKey) continue
-    if (!listsSuspect(res)) {
+    if (!reachesSuspect(res)) {
       stack.push(res)
       continue
     }
-    let keep: (kind: string, entry: string) => boolean
+    let keep: Keep
     if (contents) {
-      const names = namesUsed(contents)
+      const names = namesWithInheritors(ctx, contents, res)
       if (!names) {
         const page = pageNumbers.get(dict)
         throw new Error(`Redaction could not read ${page ? `page ${page}` : 'a drawing another page uses'}, so nothing was exported.`)
       }
-      keep = (kind, entry) => !NAMED_KINDS.has(kind) || names.has(entry)
+      keep = (kind, entry, value) =>
+        !reachesSuspect(value) || names.has(entry) || (kind === 'ColorSpace' && entry.startsWith('Default'))
     } else {
-      keep = (kind) => DR_KINDS.has(kind)
+      keep = (kind, _entry, value) => !reachesSuspect(value) || DR_KINDS.has(kind)
     }
     if (prune) {
       res = filteredCopy(ctx, res, keep)
@@ -167,6 +182,46 @@ function contentStreamsOf(ctx: PDFContext, dict: PDFDict, stream: PDFStream | un
   return undefined
 }
 
+/** Kinds of resource whose entries can be drawings that use the resources of whatever draws them. */
+const DRAWING_KINDS = ['XObject', 'Pattern', 'Font']
+
+/**
+ * Names the holder's content mentions, plus those mentioned by each form, pattern or Type 3 font it
+ * draws that has no Resources of its own (it uses the holder's), and so on down. Null if a stream
+ * cannot be decoded.
+ */
+function namesWithInheritors(ctx: PDFContext, contents: PDFStream[], res: PDFDict): Set<string> | null {
+  const names = namesUsed(contents)
+  if (!names) return null
+  const done = new Set<PDFDict>()
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const kind of DRAWING_KINDS) {
+      const sub = res.lookupMaybe(PDFName.of(kind), PDFDict)
+      for (const [k, v] of sub?.entries() ?? []) {
+        if (!names.has(k.decodeText())) continue
+        const child = ctx.lookup(v)
+        const stream = child instanceof PDFStream ? child : undefined
+        const dict = stream ? stream.dict : child instanceof PDFDict ? child : undefined
+        if (!dict || done.has(dict) || dict.has(PDFName.of('Resources'))) continue
+        done.add(dict)
+        const streams = contentStreamsOf(ctx, dict, stream)
+        if (!streams) continue
+        const more = namesUsed(streams)
+        if (!more) return null
+        for (const n of more) {
+          if (!names.has(n)) {
+            names.add(n)
+            grew = true
+          }
+        }
+      }
+    }
+  }
+  return names
+}
+
 const latin1 = new TextDecoder('latin1')
 
 /** Every name token in the streams (a superset of the resource names they use), or null if one cannot be decoded. */
@@ -186,30 +241,32 @@ function namesUsed(streams: PDFStream[]): Set<string> | null {
   return names
 }
 
-function filteredCopy(ctx: PDFContext, res: PDFDict, keep: (kind: string, entry: string) => boolean): PDFDict {
+type Keep = (kind: string, entry: string, value: PDFObject) => boolean
+
+function filteredCopy(ctx: PDFContext, res: PDFDict, keep: Keep): PDFDict {
   const out = ctx.obj({})
   for (const [k, v] of res.entries()) {
     const kind = k.decodeText()
     const sub = res.lookupMaybe(k, PDFDict)
     if (sub && (NAMED_KINDS.has(kind) || DR_KINDS.has(kind))) {
       const kept = ctx.obj({})
-      for (const [ek, ev] of sub.entries()) if (keep(kind, ek.decodeText())) kept.set(ek, ev)
+      for (const [ek, ev] of sub.entries()) if (keep(kind, ek.decodeText(), ev)) kept.set(ek, ev)
       if (kept.keys().length > 0) out.set(k, kept)
-    } else if (keep(kind, '')) {
+    } else if (keep(kind, '', v)) {
       out.set(k, v)
     }
   }
   return out
 }
 
-function filteredValues(ctx: PDFContext, res: PDFDict, keep: (kind: string, entry: string) => boolean): PDFObject[] {
+function filteredValues(ctx: PDFContext, res: PDFDict, keep: Keep): PDFObject[] {
   const out: PDFObject[] = []
   for (const [k, v] of res.entries()) {
     const kind = k.decodeText()
     const sub = res.lookupMaybe(k, PDFDict)
     if (sub && (NAMED_KINDS.has(kind) || DR_KINDS.has(kind))) {
-      for (const [ek, ev] of sub.entries()) if (keep(kind, ek.decodeText())) out.push(ev)
-    } else if (keep(kind, '')) {
+      for (const [ek, ev] of sub.entries()) if (keep(kind, ek.decodeText(), ev)) out.push(ev)
+    } else if (keep(kind, '', v)) {
       out.push(v)
     }
   }
