@@ -23,8 +23,8 @@ export function stylePatchFor(a: Annotation, patch: Partial<StyleDefaults>): Par
 
 export function controlsFor(type: AnnotationType) {
   return {
-    opacity: type !== 'text',
-    strokeWidth: type !== 'highlight' && type !== 'text',
+    opacity: type !== 'text' && type !== 'redact',
+    strokeWidth: type !== 'highlight' && type !== 'text' && type !== 'redact',
     fontSize: type === 'text',
     fill: type === 'rectangle' || type === 'ellipse',
   }

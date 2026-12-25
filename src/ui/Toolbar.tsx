@@ -25,6 +25,7 @@ const GROUPS: { label: string | null; tools: { id: Tool; label: string }[] }[] =
       { id: 'text', label: 'Text' },
     ],
   },
+  { label: 'Redact', tools: [{ id: 'redact', label: 'Redact' }] },
 ]
 
 interface Props {

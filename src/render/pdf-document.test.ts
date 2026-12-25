@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { effectiveRenderScale, MAX_CANVAS_PIXELS, PdfLoadError, pdfjsAssetOptions, toLoadError } from './pdf-document'
+import { effectiveRenderScale, MAX_CANVAS_PIXELS, PdfLoadError, pdfjsAssetOptions, redactFill, toLoadError } from './pdf-document'
 
 describe('toLoadError', () => {
   it('maps a pdf.js password exception', () => {
@@ -65,5 +65,17 @@ describe('pdfjsAssetOptions', () => {
     })
     expect(pdfjsAssetOptions('/').wasmUrl).toBe('/pdfjs/wasm/')
     expect(pdfjsAssetOptions('/x').wasmUrl).toBe('/x/pdfjs/wasm/')
+  })
+})
+
+describe('redactFill', () => {
+  it('paints exact white as white', () => {
+    expect(redactFill({ r: 1, g: 1, b: 1 })).toBe('#ffffff')
+  })
+
+  it('paints every other colour as black', () => {
+    for (const c of [{ r: 0, g: 0, b: 0 }, { r: 0.99, g: 1, b: 1 }, { r: 1, g: 0, b: 0 }, { r: NaN, g: 1, b: 1 }]) {
+      expect(redactFill(c)).toBe('#000000')
+    }
   })
 })

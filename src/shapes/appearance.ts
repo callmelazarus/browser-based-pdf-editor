@@ -1,5 +1,5 @@
 import { screenFrame } from '../coords/frame'
-import type { Annotation, Point, Rect, Rgb } from '../model/types'
+import type { DrawnAnnotation, Point, Rect, Rgb } from '../model/types'
 import { layoutTextBox, TEXT_PADDING } from '../text/layout'
 import { toPdfLiteral } from '../text/winansi'
 import { arrowHeadLength, arrowHeadPoints, boundsOfPoints, padBounds, type BBox } from './geometry'
@@ -22,7 +22,7 @@ const pt = (p: Point) => `${n(p.x)} ${n(p.y)}`
 
 const K = 0.5522847498
 
-export function buildAppearance(a: Annotation): Appearance {
+export function buildAppearance(a: DrawnAnnotation): Appearance {
   const base = { opacity: a.opacity, blendMultiply: false, usesFont: false }
   switch (a.type) {
     case 'highlight': {

@@ -13,3 +13,6 @@ export function hexToRgb(hex: string): Rgb {
   const n = parseInt(hex.replace('#', ''), 16)
   return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 }
 }
+
+/** The only two colours a redaction box can be. */
+export const REDACT_COLORS: readonly Rgb[] = [{ r: 0, g: 0, b: 0 }, { r: 1, g: 1, b: 1 }]

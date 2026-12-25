@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import type { AnnotationType } from '../model/types'
-import { hexToRgb, rgbToHex, SWATCHES } from './color'
+import { hexToRgb, REDACT_COLORS, rgbToHex, SWATCHES } from './color'
 import { controlsFor } from './style'
 import type { StyleDefaults } from './tools'
 
 const LABELS: Record<AnnotationType, string> = {
   highlight: 'Highlight', rectangle: 'Rectangle',
-  ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', pen: 'Pen', text: 'Text box',
+  ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', pen: 'Pen', text: 'Text box', redact: 'Redact',
 }
 
 interface Props {
@@ -24,6 +24,23 @@ export function PropertiesPanel({ type, style, hasSelection, onChange, onBringTo
   return (
     <aside className="panel" aria-label="Properties">
       <h2>{LABELS[type]}</h2>
+      {type === 'redact' ? (
+        <div className="field">
+          <span>Color</span>
+          <div className="swatches">
+            {REDACT_COLORS.map((c, i) => {
+              const id = i === 0 ? 'redact-black' : 'redact-white'
+              return (
+                <button
+                  key={id} className="swatch" style={{ background: rgbToHex(c) }} data-testid={id}
+                  aria-label={i === 0 ? 'Black box' : 'White box'} aria-pressed={rgbToHex(c) === hex}
+                  onClick={() => onChange({ color: c }, 'color')}
+                />
+              )
+            })}
+          </div>
+        </div>
+      ) : (
       <div className="field">
         <span>Color</span>
         <div className="swatches">
@@ -36,6 +53,7 @@ export function PropertiesPanel({ type, style, hasSelection, onChange, onBringTo
         </div>
         <input type="color" data-testid="prop-color" value={hex} onChange={(e) => onChange({ color: hexToRgb(e.target.value) }, 'color')} />
       </div>
+      )}
       {show.fill && (
         <div className="field">
           <span>Fill</span>

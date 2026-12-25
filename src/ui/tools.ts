@@ -21,6 +21,7 @@ export const DEFAULT_STYLES: ToolStyles = {
   arrow: stroke(RED),
   pen: stroke(RED, 2.5),
   text: { color: { r: 0, g: 0, b: 0 }, opacity: 1, strokeWidth: 0, fontSize: 14, fill: null },
+  redact: { color: { r: 0, g: 0, b: 0 }, opacity: 1, strokeWidth: 0, fontSize: 14, fill: null },
 }
 
 export const MIN_DRAG_PX = 4
@@ -74,10 +75,12 @@ export function draftToAnnotation(
       if (Math.hypot(dx, dy) < MIN_DRAG_PX) return null
       return { ...base, type: d.tool, from: toUser(d.start), to: toUser(d.current), strokeWidth: style.strokeWidth }
     case 'highlight':
+    case 'redact':
     case 'rectangle':
     case 'ellipse': {
       if (dx < MIN_DRAG_PX || dy < MIN_DRAG_PX) return null
       const rect = viewportRectToUser(g, scale, normalizedRect(d.start, d.current))
+      if (d.tool === 'redact') return { ...base, type: 'redact', rect }
       return d.tool === 'highlight'
         ? { ...base, type: 'highlight', rect }
         : (d.tool === 'rectangle' || d.tool === 'ellipse') && style.fill

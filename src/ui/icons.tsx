@@ -33,6 +33,7 @@ const PATHS: Record<IconName, ReactElement> = {
       <path d="M9 20h6" />
     </>
   ),
+  redact: <rect x="4" y="7" width="16" height="10" fill="currentColor" />,
   undo: (
     <>
       <path d="M9 14L4 9l5-5" />
