@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { viewportSize } from '../coords/page-space'
 import { exportPdf, type ExportProblem } from '../export/export-pdf'
 import { createStore } from '../model/store'
-import type { Annotation } from '../model/types'
+import type { Annotation, PageImage, RedactAnnotation } from '../model/types'
 import { annotatedFileName, downloadBytes, flattenedFileName } from './download'
 import type { OpenFile } from './open-file'
 import { Overlay } from './Overlay'
@@ -33,8 +33,23 @@ export function Editor({ file, onClose }: { file: OpenFile; onClose: () => void 
     setExportError(null)
     setProblems([])
     try {
+      const boxesByPage = new Map<number, RedactAnnotation[]>()
+      for (const a of annotations) {
+        if (a.type === 'redact') boxesByPage.set(a.page, [...(boxesByPage.get(a.page) ?? []), a])
+      }
+      let redactedPages: Map<number, PageImage> | undefined
+      if (boxesByPage.size > 0) {
+        if (!window.confirm(redactionWarning(countBoxes(boxesByPage), boxesByPage.size))) return
+        redactedPages = new Map()
+        // One page at a time, so only one large picture is held in memory while it is drawn.
+        for (const [index, boxes] of [...boxesByPage].sort(([a], [b]) => a - b)) {
+          const page = file.doc.pages[index]
+          if (!page) throw new Error(`Page ${index + 1} does not exist in this document.`)
+          redactedPages.set(index, await page.rasterize(boxes))
+        }
+      }
       // Always from the original upload, never a previous export.
-      const result = await exportPdf(file.bytes, annotations, { flatten })
+      const result = await exportPdf(file.bytes, annotations, redactedPages ? { flatten, redactedPages } : { flatten })
       setProblems(result.problems.map((p) => describeProblem(p, annotations)))
       downloadBytes(result.bytes, (flatten ? flattenedFileName : annotatedFileName)(file.name))
       setSavedRevision(revision)
@@ -200,6 +215,21 @@ export function Editor({ file, onClose }: { file: OpenFile; onClose: () => void 
         )}
       </div>
     </div>
+  )
+}
+
+function countBoxes(byPage: ReadonlyMap<number, readonly RedactAnnotation[]>): number {
+  let n = 0
+  for (const boxes of byPage.values()) n += boxes.length
+  return n
+}
+
+function redactionWarning(boxes: number, pages: number): string {
+  const b = `${boxes} ${boxes === 1 ? 'box' : 'boxes'}`
+  const p = `${pages} ${pages === 1 ? 'page' : 'pages'}`
+  return (
+    `Redaction: ${b} on ${p}. What is under them will be permanently removed from the downloaded file, ` +
+    `and each of those pages will become a picture whose text can no longer be selected. Download?`
   )
 }
 

@@ -26,6 +26,27 @@ The original upload is never modified; each download is built from the original 
 
 `e2e/roundtrip.spec.ts` checks the central property: it annotates a page, downloads the PDF, reopens the download so pdf.js renders the real annotations, and reads pixels to confirm everything landed where it was drawn, on pages rotated 0, 90, 180 and 270 and on pages with an offset crop box.
 
+## Redaction
+
+The Redact tool draws black (or white) boxes over what you want gone. When you download, after you confirm:
+
+- each page with a box becomes a picture of the page with the boxes painted in, so its text can no longer be selected or searched;
+- what was under the boxes, and everything else the page held (its text, images, annotations and form fields), is removed from the downloaded file;
+- this cannot be undone after download: the file keeps no copy of what was under the boxes. Your original file is not changed.
+
+Redaction works with or without "Flatten edits"; with both ticked, both apply.
+
+What it does **not** remove:
+
+- document metadata (title, author, XMP), bookmarks and outline titles, file attachments and page labels;
+- objects shared with other pages, if those pages still use them.
+
+Known limits:
+
+- the tagged-PDF structure and XFA form data are removed from the whole file when any page is redacted;
+- a reply or pop-up annotation on another page that points back at an annotation of a redacted page, and outline entries pointing into the removed tag structure, can keep text;
+- a subset font used only by a redacted page, but listed in resources that another page also holds, stays in the file and can reveal which characters the page used (not their order or the text).
+
 ## Deploy (Vercel)
 
 Import the repository in Vercel. It detects Vite automatically: build command `npm run build`, output directory `dist`. There are no environment variables and no server. The production deployment is at https://browser-based-pdf-editor.vercel.app/.
@@ -45,5 +66,6 @@ Automated tests render with pdf.js only. Before announcing a change to export, a
 5. Opacity: draw a 50% opacity highlight over text. Its darkness is the same in all three viewers and not noticeably lighter than in the app. The exporter writes the opacity both as the annotation's `/CA` and inside the appearance stream's ExtGState; a viewer that multiplies the two would show 25%. If one does, the one-line fix is in `src/export/export-pdf.ts`: set the appearance stream's `GS0` `ca`/`CA` to 1 and keep `/CA` in the dictionary, or drop the dictionary `/CA`.
 6. A highlight on a rotated page (`/Rotate 90`) sits over the same area as the dragged rectangle in all three viewers (the QuadPoints are derived from the screen frame).
 7. A text box containing curly quotes and an accented letter (for example `“café” it’s`) renders all of those characters in all three viewers.
+8. Redaction: redact some text on one page and download. On the redacted page the text cannot be selected or found by search, and the boxes are solid, in every viewer.
 
 Report any viewer that differs; text-box (FreeText) rendering is the most likely place.
