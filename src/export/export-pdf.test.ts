@@ -292,3 +292,11 @@ describe('exportPdf with flatten', () => {
     expect(problems[0].message).toContain('😀')
   })
 })
+
+describe('exportPdf with redactions', () => {
+  it('refuses to export until redaction is supported', async () => {
+    const src = await makePdf([{ width: 200, height: 200 }])
+    const box: Annotation = { id: 'x', page: 0, pageRotation: 0, color: { r: 0, g: 0, b: 0 }, opacity: 1, type: 'redact', rect }
+    await expect(exportPdf(src, [box])).rejects.toThrow(/redact/i)
+  })
+})

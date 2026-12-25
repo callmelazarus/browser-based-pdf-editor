@@ -99,3 +99,10 @@ describe('decodeAnnotation', () => {
     expect(decodeAnnotation(JSON.stringify(o), 'x', 0)).not.toHaveProperty('evil')
   })
 })
+
+describe('decodeAnnotation redact', () => {
+  it('never re-reads a redaction from a file', () => {
+    const json = JSON.stringify({ v: 1, type: 'redact', color: { r: 0, g: 0, b: 0 }, opacity: 1, pageRotation: 0, rect })
+    expect(decodeAnnotation(json, 'x', 0)).toBeNull()
+  })
+})

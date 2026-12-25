@@ -81,7 +81,7 @@ export function decodeAnnotation(json: string, id: string, page: number): Annota
       if (!r || fontSize === null || typeof raw.text !== 'string' || raw.text.length > MAX_TEXT_CHARS) return null
       return { ...base, type: 'text', rect: r, text: raw.text, fontSize }
     }
-    default:
+    default: // includes 'redact': a redaction is never re-read from a file
       return null
   }
 }

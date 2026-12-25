@@ -4,7 +4,7 @@ import {
 } from 'pdf-lib'
 import { PROTECTED_MESSAGE } from '../protected-message'
 import { applyMatrix, screenFrame } from '../coords/frame'
-import type { Annotation } from '../model/types'
+import type { Annotation, DrawnAnnotation } from '../model/types'
 import { ANNOT_KEY, encodeAnnotation } from './annot-data'
 import { buildAppearance, type Appearance } from '../shapes/appearance'
 import { loadHelvetica } from '../text/helvetica'
@@ -37,9 +37,13 @@ const SUBTYPES = {
 /** Never mutates `original`. Per-annotation failures are reported in `problems`; the rest are still written. */
 export async function exportPdf(
   original: Uint8Array,
-  annotations: readonly Annotation[],
+  edits: readonly Annotation[],
   options: ExportOptions = {},
 ): Promise<ExportResult> {
+  const annotations = edits.filter((a): a is DrawnAnnotation => a.type !== 'redact')
+  if (annotations.length !== edits.length) {
+    throw new Error('Redaction boxes need page pictures before they can be exported.')
+  }
   await loadHelvetica()
   let doc: PDFDocument
   try {
@@ -89,7 +93,7 @@ export async function exportPdf(
   return { bytes: await doc.save(), problems }
 }
 
-function textProblems(a: Annotation): ExportProblem[] {
+function textProblems(a: DrawnAnnotation): ExportProblem[] {
   if (a.type !== 'text') return []
   const out: ExportProblem[] = []
   const bad = findUnsupportedChars(a.text)
@@ -146,7 +150,7 @@ function flattenAnnotation(page: PDFPage, xobject: PDFRef) {
   page.pushOperators(pushGraphicsState(), drawObject(name), popGraphicsState())
 }
 
-function addAnnotation(doc: PDFDocument, page: PDFPage, a: Annotation, getFontRef: () => PDFRef) {
+function addAnnotation(doc: PDFDocument, page: PDFPage, a: DrawnAnnotation, getFontRef: () => PDFRef) {
   const ctx = doc.context
   const ap = buildAppearance(a)
   const apRef = appearanceXObject(doc, ap, getFontRef)
@@ -165,7 +169,7 @@ function addAnnotation(doc: PDFDocument, page: PDFPage, a: Annotation, getFontRe
   page.node.addAnnot(ctx.register(dict))
 }
 
-function typeFields(a: Annotation): Record<string, unknown> {
+function typeFields(a: DrawnAnnotation): Record<string, unknown> {
   const color = [a.color.r, a.color.g, a.color.b]
   switch (a.type) {
     case 'highlight': {

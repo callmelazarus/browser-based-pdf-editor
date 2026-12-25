@@ -40,3 +40,9 @@ describe('style helpers', () => {
     expect(controlsFor('text')).toEqual({ opacity: false, strokeWidth: false, fontSize: true, fill: false })
   })
 })
+
+describe('controlsFor redact', () => {
+  it('offers no opacity, thickness, font size or fill', () => {
+    expect(controlsFor('redact')).toEqual({ opacity: false, strokeWidth: false, fontSize: false, fill: false })
+  })
+})

@@ -57,3 +57,17 @@ describe('draftToAnnotation', () => {
     expect(make('text', [50, 60], [250, 160])).toMatchObject({ rect: { x: 50, y: 632, width: 200, height: 100 } })
   })
 })
+
+describe('redact tool', () => {
+  it('creates a black, fully opaque redact box from a drag', () => {
+    const a = make('redact', [10, 10], [110, 60])
+    expect(a).toEqual({
+      id: 'id1', page: 0, pageRotation: 0, type: 'redact',
+      rect: { x: 10, y: 732, width: 100, height: 50 }, color: { r: 0, g: 0, b: 0 }, opacity: 1,
+    })
+  })
+
+  it('ignores a drag under the minimum', () => {
+    expect(make('redact', [10, 10], [12, 12])).toBeNull()
+  })
+})

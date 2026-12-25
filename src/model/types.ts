@@ -19,6 +19,8 @@ export interface HighlightAnnotation extends Base { type: 'highlight'; rect: Rec
 /** `fill` is the interior colour; absent or null means no fill. */
 export interface RectangleAnnotation extends Base { type: 'rectangle'; rect: Rect; strokeWidth: number; fill?: Rgb | null }
 export interface EllipseAnnotation extends Base { type: 'ellipse'; rect: Rect; strokeWidth: number; fill?: Rgb | null }
+/** A box that blacks out (or whites out) what is under it on export. Never read back from a file. */
+export interface RedactAnnotation extends Base { type: 'redact'; rect: Rect }
 export interface LineAnnotation extends Base { type: 'line' | 'arrow'; from: Point; to: Point; strokeWidth: number }
 export interface PenAnnotation extends Base { type: 'pen'; points: Point[]; strokeWidth: number }
 export interface TextAnnotation extends Base { type: 'text'; rect: Rect; text: string; fontSize: number }
@@ -30,7 +32,10 @@ export type Annotation =
   | LineAnnotation
   | PenAnnotation
   | TextAnnotation
+  | RedactAnnotation
 
+/** Annotations that are written to the PDF as annotation objects. */
+export type DrawnAnnotation = Exclude<Annotation, RedactAnnotation>
 export type AnnotationType = Annotation['type']
 export type RectAnnotation = Extract<Annotation, { rect: Rect }>
 

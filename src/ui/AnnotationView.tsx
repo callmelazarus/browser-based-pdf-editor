@@ -90,6 +90,22 @@ function renderBody(a: Annotation, g: PageGeometry, s: number): ReactNode {
         />
       )
     }
+    case 'redact': {
+      const r = vp(a.rect)
+      const white = a.color.r === 1 && a.color.g === 1 && a.color.b === 1
+      const outline = white ? '#888' : color
+      return (
+        <>
+          <rect
+            x={r.x} y={r.y} width={r.width} height={r.height}
+            fill={color} fillOpacity={0.35} stroke={outline} strokeWidth={1.5} strokeDasharray="6 4"
+          />
+          <text x={r.x + 4} y={r.y + 12} fontSize={10} fontFamily="Helvetica, Arial, sans-serif" fill={white ? '#555' : '#fff'} style={{ pointerEvents: 'none' }}>
+            REDACT
+          </text>
+        </>
+      )
+    }
     case 'line':
     case 'arrow': {
       const from = toV(a.from)
