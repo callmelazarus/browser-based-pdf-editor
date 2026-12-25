@@ -409,6 +409,7 @@ describe('exportPdf with redaction', () => {
     const acroForm = reloaded.catalog.lookup(PDFName.of('AcroForm'), PDFDict)
     acroForm.set(PDFName.of('XFA'), ctx.register(ctx.stream('<xfa:datasets><secret>SECRET-FORM-XFA</secret></xfa:datasets>')))
     acroForm.set(PDFName.of('CO'), ctx.obj([secret.ref, kept.ref]))
+    reloaded.catalog.set(PDFName.of('NeedsRendering'), ctx.obj(true))
     const src = await reloaded.save()
     expect(await allTextOf(src)).toContain('SECRET-FORM-XFA')
     const { bytes } = await exportPdf(src, [box(0)], redacting(0))
@@ -418,6 +419,7 @@ describe('exportPdf with redaction', () => {
     expect(out.getForm().getTextField('kept').getText()).toBe('PUBLIC-FORM')
     const co = out.catalog.lookup(PDFName.of('AcroForm'), PDFDict).lookup(PDFName.of('CO'), PDFArray)
     expect(co.asArray()).toEqual([out.getForm().getTextField('kept').ref])
+    expect(out.catalog.has(PDFName.of('NeedsRendering'))).toBe(false)
   })
 
   it('keeps a field whose other widget is on a page that is not redacted', async () => {
@@ -443,6 +445,7 @@ describe('exportPdf with redaction', () => {
     page.node.set(PDFName.of('Metadata'), ctx.register(ctx.stream('<x>SECRET-META</x>', { Type: 'Metadata', Subtype: 'XML' })))
     page.node.set(PDFName.of('PieceInfo'), ctx.obj({ App: { Private: PDFString.of('SECRET-PIECE') } }))
     const src = await doc.save()
+    for (const s of ['SECRET-THUMB', 'SECRET-META', 'SECRET-PIECE']) expect(await allTextOf(src)).toContain(s)
     const { bytes } = await exportPdf(src, [box(0)], redacting(0))
     expect(await allTextOf(bytes)).not.toContain('SECRET-')
     const keys = (await PDFDocument.load(bytes)).getPage(0).node.keys().map((k) => k.decodeText())
@@ -457,8 +460,71 @@ describe('exportPdf with redaction', () => {
     doc.catalog.set(PDFName.of('StructTreeRoot'), ctx.register(ctx.obj({ Type: 'StructTreeRoot', K: [elem] })))
     doc.catalog.set(PDFName.of('MarkInfo'), ctx.obj({ Marked: true }))
     const src = await doc.save()
+    expect(await allTextOf(src)).toContain('SECRET-TAG')
     const { bytes } = await exportPdf(src, [box(0)], redacting(0))
     expect(await allTextOf(bytes)).not.toContain('SECRET-TAG')
+  })
+
+  /**
+   * Two pages whose resources list a form with secret text drawn only by page 0 and a public form drawn
+   * only by page 1. `where` says how the resources are shared.
+   */
+  async function sharedResourcesPdf(where: 'shared' | 'inherited' | 'form' | 'dr', page1Filter?: string) {
+    const doc = await PDFDocument.create()
+    const ctx = doc.context
+    const form = (text: string) => ctx.register(ctx.stream(`BT 10 10 Td (${text}) Tj ET`, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 200] }))
+    const scan = ctx.register(ctx.stream('SECRET-SCAN', { Type: 'XObject', Subtype: 'Image', Width: 1, Height: 1, ColorSpace: 'DeviceGray', BitsPerComponent: 8 }))
+    const secretForm = form('SECRET-FORMX')
+    const publicForm = form('PUBLIC-FORMX')
+    const res = ctx.register(ctx.obj({ XObject: { Fm0: secretForm, Fm1: publicForm, Im0: scan } }))
+    const p0 = doc.addPage([200, 200])
+    const p1 = doc.addPage([200, 200])
+    p0.node.set(PDFName.of('Contents'), ctx.register(ctx.stream('/Fm0 Do /Im0 Do')))
+    const c1 = page1Filter ? ctx.stream('/Fm1 Do', { Filter: page1Filter }) : ctx.stream('/Fm1 Do')
+    p1.node.set(PDFName.of('Contents'), ctx.register(c1))
+    for (const p of [p0, p1]) p.node.set(PDFName.of('Resources'), res)
+    if (where === 'inherited') {
+      for (const p of [p0, p1]) p.node.delete(PDFName.of('Resources'))
+      doc.catalog.Pages().set(PDFName.of('Resources'), res)
+    }
+    if (where === 'form') {
+      // Page 1 draws only Fm1, whose own resources are the shared dictionary.
+      ctx.lookup(publicForm, PDFStream).dict.set(PDFName.of('Resources'), res)
+    }
+    if (where === 'dr') {
+      p1.node.set(PDFName.of('Resources'), ctx.obj({ XObject: { Fm1: publicForm } }))
+      doc.catalog.set(PDFName.of('AcroForm'), ctx.obj({ Fields: [], DR: res }))
+    }
+    const src = await doc.save()
+    const text = await allTextOf(src)
+    expect(text).toContain('SECRET-FORMX')
+    expect(text).toContain('SECRET-SCAN')
+    return src
+  }
+
+  async function expectPage1Intact(src: Uint8Array, bytes: Uint8Array) {
+    const text = await allTextOf(bytes)
+    expect(text).not.toContain('SECRET-FORMX')
+    expect(text).not.toContain('SECRET-SCAN')
+    expect(text).toContain('PUBLIC-FORMX')
+    expect(await pageContent(bytes, 1)).toBe(await pageContent(src, 1))
+    const doc = await PDFDocument.load(bytes)
+    const xobjects = doc.getPage(1).node.Resources()!.lookup(PDFName.of('XObject'), PDFDict)
+    const fm1 = doc.context.lookup(xobjects.get(PDFName.of('Fm1')), PDFStream)
+    expect(new TextDecoder('latin1').decode(fm1.getContents())).toContain('PUBLIC-FORMX')
+  }
+
+  for (const where of ['shared', 'inherited', 'form', 'dr'] as const) {
+    it(`removes a form and an image only the redacted page drew, from ${where} resources`, async () => {
+      const src = await sharedResourcesPdf(where)
+      const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+      await expectPage1Intact(src, bytes)
+    })
+  }
+
+  it('refuses to export when it cannot tell what another page sharing the resources draws', async () => {
+    const src = await sharedResourcesPdf('shared', 'JBIG2Decode')
+    await expect(exportPdf(src, [box(0)], redacting(0))).rejects.toThrow(/could not read page 2/)
   })
 
   it('keeps this app’s own edits on a redacted page', async () => {

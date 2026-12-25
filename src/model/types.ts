@@ -34,7 +34,11 @@ export type Annotation =
   | TextAnnotation
   | RedactAnnotation
 
-/** A picture of a page with its redaction boxes painted in. `view` is the page's visible area [x0, y0, x1, y1] in user space. */
+/**
+ * A picture of a page with its redaction boxes painted in. `view` is the page's visible area
+ * [x0, y0, x1, y1] in user space. The picture is drawn unrotated, in user space, over `view`: the
+ * page's /Rotate is not applied to it (the viewer applies it, as for the original content).
+ */
 export interface PageImage { png: Uint8Array; view: [number, number, number, number] }
 
 /** Annotations that are written to the PDF as annotation objects. */

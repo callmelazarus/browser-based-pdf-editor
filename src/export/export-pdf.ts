@@ -7,6 +7,7 @@ import { applyMatrix, screenFrame } from '../coords/frame'
 import type { Annotation, DrawnAnnotation, PageImage } from '../model/types'
 import { ANNOT_KEY, encodeAnnotation } from './annot-data'
 import { removeUnreachable } from './prune'
+import { resourceStreamsOf, stopInheritingResources, walkUsed } from './redact-resources'
 import { buildAppearance, type Appearance } from '../shapes/appearance'
 import { loadHelvetica } from '../text/helvetica'
 import { layoutTextBox } from '../text/layout'
@@ -116,11 +117,17 @@ const KEPT_PAGE_KEYS = new Set([
 async function redact(doc: PDFDocument, pages: PDFPage[], redactedPages: ReadonlyMap<number, PageImage>) {
   const ctx = doc.context
   const redacted = new Set<PDFPage>()
-  for (const index of redactedPages.keys()) {
+  for (const [index, { view }] of redactedPages) {
     const page = pages[index]
     if (!page) throw new Error(`Page ${index + 1} does not exist in this document.`)
+    const [x0, y0, x1, y1] = view
+    if (![x0, y0, x1, y1].every(Number.isFinite) || x1 <= x0 || y1 <= y0) {
+      throw new Error(`The picture of page ${index + 1} has no visible area.`)
+    }
     redacted.add(page)
   }
+  // Streams the pages' resources reach; another page may list them too, through shared resources.
+  const suspects = resourceStreamsOf(doc, redacted)
   removeFieldsOn(doc, redacted)
   // Tags can hold a page's text (/ActualText, /Alt) and reach its old annotations and streams.
   doc.catalog.delete(PDFName.of('StructTreeRoot'))
@@ -128,9 +135,6 @@ async function redact(doc: PDFDocument, pages: PDFPage[], redactedPages: Readonl
 
   for (const [index, { png, view }] of redactedPages) {
     const [x0, y0, x1, y1] = view
-    if (![x0, y0, x1, y1].every(Number.isFinite) || x1 <= x0 || y1 <= y0) {
-      throw new Error(`The picture of page ${index + 1} has no visible area.`)
-    }
     const image = await doc.embedPng(png)
     const node = pages[index].node
     for (const key of node.keys()) if (!KEPT_PAGE_KEYS.has(key.decodeText())) node.delete(key)
@@ -139,7 +143,17 @@ async function redact(doc: PDFDocument, pages: PDFPage[], redactedPages: Readonl
     const draw = `q ${n(x1 - x0)} 0 0 ${n(y1 - y0)} ${n(x0)} ${n(y0)} cm /RedactImg Do Q`
     node.set(PDFName.of('Contents'), ctx.register(ctx.stream(draw)))
   }
+  // Shared resources: whatever still lists something the redacted pages used keeps only what it draws.
+  stopInheritingResources(doc)
+  walkUsed(doc, suspects, true)
   removeUnreachable(doc)
+  // Fail closed: anything left from the redacted pages' resources must be drawn by something else.
+  const used = walkUsed(doc, suspects, false)
+  for (const [tag, ref] of suspects) {
+    if (!used.has(tag) && ctx.lookup(ref)) {
+      throw new Error('Redaction could not remove everything the redacted pages used, so nothing was exported.')
+    }
+  }
 }
 
 /**
@@ -151,7 +165,8 @@ function removeFieldsOn(doc: PDFDocument, redacted: Set<PDFPage>) {
   const ctx = doc.context
   const acroForm = doc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict)
   if (!acroForm) return
-  // XFA keeps its own copy of the field values.
+  // XFA keeps its own copy of the field values; /NeedsRendering (in the catalog) asks viewers to use it.
+  doc.catalog.delete(PDFName.of('NeedsRendering'))
   acroForm.delete(PDFName.of('XFA'))
   const fields = acroForm.lookupMaybe(PDFName.of('Fields'), PDFArray)
   if (!fields) return
