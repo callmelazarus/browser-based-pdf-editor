@@ -49,7 +49,10 @@ export function Editor({ file, onClose }: { file: OpenFile; onClose: () => void 
         }
       }
       // Always from the original upload, never a previous export.
-      const result = await exportPdf(file.bytes, annotations, redactedPages ? { flatten, redactedPages } : { flatten })
+      const result = await exportPdf(
+        file.bytes, annotations,
+        redactedPages ? { flatten, redactedPages, expectedPageCount: file.doc.pageCount } : { flatten },
+      )
       setProblems(result.problems.map((p) => describeProblem(p, annotations)))
       downloadBytes(result.bytes, (flatten ? flattenedFileName : annotatedFileName)(file.name))
       setSavedRevision(revision)

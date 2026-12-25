@@ -30,21 +30,38 @@ const isPageTreeNode = (d: PDFDict) => {
  */
 const GLYPH_KEYS = new Set(['FontFile', 'FontFile2', 'FontFile3', 'ToUnicode', 'CIDSet', 'CIDToGIDMap'])
 
-/** Streams reachable from the given redacted pages' resources, except font programs and colour profiles. */
-export function resourceStreamsOf(doc: PDFDocument, pages: Iterable<PDFPage>): Map<string, PDFRef> {
-  const out = new Map<string, PDFRef>()
+/**
+ * What the redacted pages' resources held: `streams`, every stream they reach except font programs and
+ * colour profiles; `properties`, every marked-content /Properties dictionary they reach (its entries
+ * can carry text such as /ActualText without any stream).
+ */
+export interface Suspects { streams: Map<string, PDFRef>; properties: Set<PDFDict> }
+
+export function suspectsOf(doc: PDFDocument, pages: Iterable<PDFPage>): Suspects {
+  const ctx = doc.context
+  const streams = new Map<string, PDFRef>()
+  const properties = new Set<PDFDict>()
+  const noteProperties = (d: PDFDict) => {
+    const p = d.get(PDFName.of('Properties'))
+    const dict = p === undefined ? undefined : ctx.lookup(p)
+    if (dict instanceof PDFDict) properties.add(dict)
+  }
   for (const page of pages) {
     const res = page.node.Resources()
-    if (res) reach(doc.context, res, (ref, obj) => { if (obj instanceof PDFStream) out.set(ref.tag, ref) })
+    if (!res) continue
+    noteProperties(res)
+    reach(ctx, res, (ref, obj) => { if (obj instanceof PDFStream) streams.set(ref.tag, ref) }, noteProperties)
   }
-  return out
+  return { streams, properties }
 }
 
 /**
  * Visits every indirect object reachable from `start`, without walking into the page tree, font
  * programs or ICC profiles.
  */
-function reach(ctx: PDFContext, start: PDFObject, visit: (ref: PDFRef, obj: PDFObject) => void) {
+function reach(
+  ctx: PDFContext, start: PDFObject, visit: (ref: PDFRef, obj: PDFObject) => void, onDict?: (d: PDFDict) => void,
+) {
   const seen = new Set<string>()
   const stack: PDFObject[] = [start]
   while (stack.length > 0) {
@@ -58,6 +75,7 @@ function reach(ctx: PDFContext, start: PDFObject, visit: (ref: PDFRef, obj: PDFO
       stack.push(obj)
     } else if (value instanceof PDFDict) {
       if (isPageTreeNode(value)) continue
+      onDict?.(value)
       for (const [k, v] of value.entries()) if (!GLYPH_KEYS.has(k.decodeText())) stack.push(v)
     } else if (value instanceof PDFArray) {
       const items = value.asArray()
@@ -94,12 +112,14 @@ export function stopInheritingResources(doc: PDFDocument) {
  * a Type 3 font) a resource entry counts as unused only if all of these hold: it reaches something in
  * `suspects`, its name is not mentioned in the holder's content nor in the content of a form, pattern
  * or Type 3 font it draws that has no resources of its own (those use the holder's), and it is not a
- * Default* colour space (used without being named). Everything else is followed. With `prune`, a
+ * Default* colour space (used without being named). In a holder whose /Properties dictionary the
+ * redacted pages also list, a Properties entry is kept only if the holder names it, since its text
+ * (/ActualText...) is not in a stream. Everything else is followed. With `prune`, a
  * holder with unused entries gets a new Resources without them (never edited in place: a Resources
  * dictionary may be shared). Returns the tags of the indirect objects reached. Throws if it cannot
  * read a content stream it needs to decide.
  */
-export function walkUsed(doc: PDFDocument, suspects: Map<string, PDFRef>, prune: boolean): Set<string> {
+export function walkUsed(doc: PDFDocument, suspects: Suspects, prune: boolean): Set<string> {
   const ctx = doc.context
   const pageNumbers = new Map<PDFDict, number>(doc.getPages().map((p, i) => [p.node, i + 1]))
   const memo = new Map<PDFObject, boolean>()
@@ -107,7 +127,7 @@ export function walkUsed(doc: PDFDocument, suspects: Map<string, PDFRef>, prune:
     let hit = memo.get(value)
     if (hit === undefined) {
       hit = false
-      reach(ctx, value, (ref) => { if (suspects.has(ref.tag)) hit = true })
+      reach(ctx, value, (ref) => { if (suspects.streams.has(ref.tag)) hit = true })
       memo.set(value, hit)
     }
     return hit
@@ -142,7 +162,9 @@ export function walkUsed(doc: PDFDocument, suspects: Map<string, PDFRef>, prune:
     let res = resKey ? dict.lookupMaybe(PDFName.of(resKey), PDFDict) : undefined
     for (const [k, v] of dict.entries()) if (!res || k.decodeText() !== resKey) stack.push(v)
     if (!res || !resKey) continue
-    if (!reachesSuspect(res)) {
+    const props = res.get(PDFName.of('Properties'))
+    const sharedProperties = props !== undefined && suspects.properties.has(ctx.lookup(props) as PDFDict)
+    if (!reachesSuspect(res) && !sharedProperties) {
       stack.push(res)
       continue
     }
@@ -153,8 +175,11 @@ export function walkUsed(doc: PDFDocument, suspects: Map<string, PDFRef>, prune:
         const page = pageNumbers.get(dict)
         throw new Error(`Redaction could not read ${page ? `page ${page}` : 'a drawing another page uses'}, so nothing was exported.`)
       }
-      keep = (kind, entry, value) =>
-        !reachesSuspect(value) || names.has(entry) || (kind === 'ColorSpace' && entry.startsWith('Default'))
+      keep = (kind, entry, value) => {
+        // Marked-content properties the redacted pages also list: keep only those this holder names.
+        if (kind === 'Properties' && sharedProperties) return names.has(entry)
+        return !reachesSuspect(value) || names.has(entry) || (kind === 'ColorSpace' && entry.startsWith('Default'))
+      }
     } else {
       keep = (kind, _entry, value) => !reachesSuspect(value) || DR_KINDS.has(kind)
     }

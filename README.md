@@ -31,7 +31,7 @@ The original upload is never modified; each download is built from the original 
 The Redact tool draws black (or white) boxes over what you want gone. When you download, after you confirm:
 
 - each page with a box becomes a picture of the page with the boxes painted in, so its text can no longer be selected or searched;
-- what was under the boxes, and everything else the page held (its text, images, annotations and form fields), is removed from the downloaded file;
+- what was under the boxes, and everything else the original page held (its text, images, annotations from other apps and form fields), is removed from the downloaded file; this app's own edits on that page are kept, drawn on top of the picture as ordinary editable edits (or flattened, if "Flatten edits" is ticked);
 - this cannot be undone after download: the file keeps no copy of what was under the boxes. Your original file is not changed.
 
 Redaction works with or without "Flatten edits"; with both ticked, both apply.
@@ -45,7 +45,11 @@ Known limits:
 
 - the tagged-PDF structure and XFA form data are removed from the whole file when any page is redacted;
 - a reply or pop-up annotation on another page that points back at an annotation of a redacted page, and outline entries pointing into the removed tag structure, can keep text;
-- a subset font used only by a redacted page, but listed in resources that another page also holds, stays in the file and can reveal which characters the page used (not their order or the text).
+- a subset font used only by a redacted page, but listed in resources that another page also holds, stays in the file and can reveal which characters the page used (not their order or the text);
+- a Type 3 font's glyph shapes can stay if the font is also listed in the document's default form resources;
+- a shared resource stays when its name merely appears in another page's content, even if that page does not really draw it (this errs on the side of keeping what another page might use);
+- text in marked-content properties (such as /ActualText) is removed from shared resources only when another page lists the very same /Properties dictionary as the redacted page and does not name the entry; a property entry another page lists through its own /Properties dictionary, or names in its content, stays;
+- redaction refuses to run, and nothing is downloaded, if the PDF's page tree is irregular (for example a page not marked as a page), because the redacted page could not be matched safely.
 
 ## Deploy (Vercel)
 
