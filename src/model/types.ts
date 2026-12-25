@@ -34,6 +34,9 @@ export type Annotation =
   | TextAnnotation
   | RedactAnnotation
 
+/** A picture of a page with its redaction boxes painted in. `view` is the page's visible area [x0, y0, x1, y1] in user space. */
+export interface PageImage { png: Uint8Array; view: [number, number, number, number] }
+
 /** Annotations that are written to the PDF as annotation objects. */
 export type DrawnAnnotation = Exclude<Annotation, RedactAnnotation>
 export type AnnotationType = Annotation['type']

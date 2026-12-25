@@ -1,11 +1,12 @@
 import {
-  PDFArray, PDFDocument, PDFHexString, PDFName, PDFPage, PDFRef, PDFString, StandardFonts,
+  PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFPage, PDFRef, PDFString, StandardFonts,
   drawObject, popGraphicsState, pushGraphicsState,
 } from 'pdf-lib'
 import { PROTECTED_MESSAGE } from '../protected-message'
 import { applyMatrix, screenFrame } from '../coords/frame'
-import type { Annotation, DrawnAnnotation } from '../model/types'
+import type { Annotation, DrawnAnnotation, PageImage } from '../model/types'
 import { ANNOT_KEY, encodeAnnotation } from './annot-data'
+import { removeUnreachable } from './prune'
 import { buildAppearance, type Appearance } from '../shapes/appearance'
 import { loadHelvetica } from '../text/helvetica'
 import { layoutTextBox } from '../text/layout'
@@ -22,6 +23,11 @@ export interface ExportProblem {
 export interface ExportOptions {
   /** Draw the annotations into the page content instead of writing annotation objects. */
   flatten?: boolean
+  /**
+   * Pages to redact, by zero-based index: each is rebuilt from its picture and everything it held is
+   * removed from the file. Every page with a `redact` edit must have an entry.
+   */
+  redactedPages?: ReadonlyMap<number, PageImage>
 }
 
 export interface ExportResult {
@@ -40,10 +46,12 @@ export async function exportPdf(
   edits: readonly Annotation[],
   options: ExportOptions = {},
 ): Promise<ExportResult> {
-  const annotations = edits.filter((a): a is DrawnAnnotation => a.type !== 'redact')
-  if (annotations.length !== edits.length) {
-    throw new Error('Redaction boxes need page pictures before they can be exported.')
+  const redactedPages = options.redactedPages ?? new Map<number, PageImage>()
+  for (const a of edits) {
+    if (a.type === 'redact' && !redactedPages.has(a.page)) throw new Error(`Redaction needs a picture of page ${a.page + 1}.`)
   }
+  // Redaction boxes are already painted into their page pictures; they are never written as annotations.
+  const annotations = edits.filter((a): a is DrawnAnnotation => a.type !== 'redact')
   await loadHelvetica()
   let doc: PDFDocument
   try {
@@ -54,6 +62,7 @@ export async function exportPdf(
     throw e
   }
   const pages = doc.getPages()
+  if (redactedPages.size > 0) await redact(doc, pages, redactedPages)
   const problems: ExportProblem[] = []
   const ownAnnots = new Set<PDFPage>()
   const ownContents = new Set<PDFPage>()
@@ -91,6 +100,101 @@ export async function exportPdf(
     }
   }
   return { bytes: await doc.save(), problems }
+}
+
+/** The only keys a redacted page keeps, besides its new Resources and Contents. */
+const KEPT_PAGE_KEYS = new Set([
+  'Type', 'Parent', 'MediaBox', 'CropBox', 'BleedBox', 'TrimBox', 'ArtBox', 'Rotate', 'UserUnit',
+])
+
+/**
+ * Rebuilds each page from its picture, drops everything else the page held (content, annotations,
+ * form fields, thumbnail, metadata...) and deletes what nothing references any more, so the covered
+ * content is nowhere in the saved file. Shared objects are never changed: the page gets new entries,
+ * and anything another page still uses stays reachable and is kept.
+ */
+async function redact(doc: PDFDocument, pages: PDFPage[], redactedPages: ReadonlyMap<number, PageImage>) {
+  const ctx = doc.context
+  const redacted = new Set<PDFPage>()
+  for (const index of redactedPages.keys()) {
+    const page = pages[index]
+    if (!page) throw new Error(`Page ${index + 1} does not exist in this document.`)
+    redacted.add(page)
+  }
+  removeFieldsOn(doc, redacted)
+  // Tags can hold a page's text (/ActualText, /Alt) and reach its old annotations and streams.
+  doc.catalog.delete(PDFName.of('StructTreeRoot'))
+  doc.catalog.delete(PDFName.of('MarkInfo'))
+
+  for (const [index, { png, view }] of redactedPages) {
+    const [x0, y0, x1, y1] = view
+    if (![x0, y0, x1, y1].every(Number.isFinite) || x1 <= x0 || y1 <= y0) {
+      throw new Error(`The picture of page ${index + 1} has no visible area.`)
+    }
+    const image = await doc.embedPng(png)
+    const node = pages[index].node
+    for (const key of node.keys()) if (!KEPT_PAGE_KEYS.has(key.decodeText())) node.delete(key)
+    node.set(PDFName.of('Resources'), ctx.obj({ XObject: { RedactImg: image.ref } }))
+    const n = (v: number) => String(Number(v.toFixed(4)))
+    const draw = `q ${n(x1 - x0)} 0 0 ${n(y1 - y0)} ${n(x0)} ${n(y0)} cm /RedactImg Do Q`
+    node.set(PDFName.of('Contents'), ctx.register(ctx.stream(draw)))
+  }
+  removeUnreachable(doc)
+}
+
+/**
+ * Removes from the form every widget on a redacted page, and every field left with no widget, so
+ * their values go with them. A field that still has a widget on another page keeps its value: it is
+ * shown there anyway.
+ */
+function removeFieldsOn(doc: PDFDocument, redacted: Set<PDFPage>) {
+  const ctx = doc.context
+  const acroForm = doc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict)
+  if (!acroForm) return
+  // XFA keeps its own copy of the field values.
+  acroForm.delete(PDFName.of('XFA'))
+  const fields = acroForm.lookupMaybe(PDFName.of('Fields'), PDFArray)
+  if (!fields) return
+
+  const redactedRefs = new Set([...redacted].map((p) => p.ref.tag))
+  const onRedacted = new Set<PDFDict>()
+  for (const page of redacted) {
+    for (const ref of page.node.Annots()?.asArray() ?? []) {
+      const annot = ctx.lookup(ref)
+      if (annot instanceof PDFDict) onRedacted.add(annot)
+    }
+  }
+  const isOnRedacted = (d: PDFDict) => {
+    const p = d.get(PDFName.of('P'))
+    return onRedacted.has(d) || (p instanceof PDFRef && redactedRefs.has(p.tag))
+  }
+
+  const removed = new Set<PDFDict>()
+  const seen = new Set<PDFDict>()
+  // Returns false when the node should be removed.
+  const prune = (value: unknown): boolean => {
+    const node = value instanceof PDFRef ? ctx.lookup(value) : value
+    if (!(node instanceof PDFDict) || seen.has(node)) return true
+    seen.add(node)
+    const kids = node.lookupMaybe(PDFName.of('Kids'), PDFArray)
+    let keep: boolean
+    if (kids && kids.size() > 0) {
+      const left = kids.asArray().filter(prune)
+      if (left.length !== kids.size()) node.set(PDFName.of('Kids'), ctx.obj(left))
+      keep = left.length > 0
+    } else {
+      keep = !isOnRedacted(node)
+    }
+    if (!keep) removed.add(node)
+    return keep
+  }
+  acroForm.set(PDFName.of('Fields'), ctx.obj(fields.asArray().filter(prune)))
+
+  const order = acroForm.lookupMaybe(PDFName.of('CO'), PDFArray)
+  if (order) {
+    const left = order.asArray().filter((ref) => !removed.has(ctx.lookup(ref) as PDFDict))
+    acroForm.set(PDFName.of('CO'), ctx.obj(left))
+  }
 }
 
 function textProblems(a: DrawnAnnotation): ExportProblem[] {

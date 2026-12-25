@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { PDFArray, PDFContentStream, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream, PDFString, decodePDFRawStream } from 'pdf-lib'
 import { makePdf } from '../../tests/helpers/makePdf'
-import type { Annotation } from '../model/types'
+import type { Annotation, PageImage } from '../model/types'
+import { allTextOf } from '../../tests/helpers/allText'
 import { makeEncryptedPdf } from '../../tests/helpers/makeEncryptedPdf'
 import { ANNOT_KEY } from './annot-data'
 import { exportPdf } from './export-pdf'
@@ -293,10 +294,202 @@ describe('exportPdf with flatten', () => {
   })
 })
 
-describe('exportPdf with redactions', () => {
-  it('refuses to export until redaction is supported', async () => {
+describe('exportPdf with redaction', () => {
+  // A 2x2 grey PNG.
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAAC0lEQVR4nGNgQAYAAA4AAamRc7EAAAAASUVORK5CYII='), (c) => c.charCodeAt(0))
+  const picture: PageImage = { png, view: [0, 0, 200, 200] }
+  const box = (page = 0): Annotation => ({ id: `x${page}`, page, pageRotation: 0, color: { r: 0, g: 0, b: 0 }, opacity: 1, type: 'redact', rect })
+  const redacting = (...pages: number[]) => ({ redactedPages: new Map(pages.map((p) => [p, picture])) })
+  const square: Annotation = { ...base, id: 'r', type: 'rectangle', strokeWidth: 2, rect }
+
+  async function resourcesOf(bytes: Uint8Array, pageIndex = 0) {
+    const doc = await PDFDocument.load(bytes)
+    const res = doc.getPage(pageIndex).node.Resources()!
+    const xobjects = res.lookupMaybe(PDFName.of('XObject'), PDFDict)
+    const subtypes = (xobjects?.values() ?? []).map((v) => (doc.context.lookup(v, PDFStream).dict.get(PDFName.of('Subtype')) as PDFName).decodeText())
+    return { res, subtypes }
+  }
+
+  it('replaces the redacted page and leaves other pages untouched', async () => {
+    const src = await makePdf([{ width: 200, height: 200, label: 'SECRET-ONE' }, { width: 200, height: 200, label: 'PUBLIC-TWO' }])
+    expect(await allTextOf(src)).toContain('SECRET-ONE')
+    const { bytes, problems } = await exportPdf(src, [box(0)], redacting(0))
+    expect(problems).toEqual([])
+    const text = await allTextOf(bytes)
+    expect(text).not.toContain('SECRET-ONE')
+    expect(text).toContain('PUBLIC-TWO')
+    expect(await pageContent(bytes, 1)).toBe(await pageContent(src, 1))
+    expect(await pageContent(bytes, 0)).toBe('q 200 0 0 200 0 0 cm /RedactImg Do Q')
+    const { res, subtypes } = await resourcesOf(bytes)
+    expect(subtypes).toEqual(['Image'])
+    expect(res.keys().map((k) => k.decodeText())).toEqual(['XObject'])
+  })
+
+  it('draws the picture over the visible area given', async () => {
+    const src = await makePdf([{ width: 300, height: 400, cropBox: [10, 20, 100, 150] }])
+    const { bytes } = await exportPdf(src, [box(0)], { redactedPages: new Map([[0, { png, view: [10, 20, 110, 170] }]]) })
+    expect(await pageContent(bytes)).toBe('q 100 0 0 150 10 20 cm /RedactImg Do Q')
+  })
+
+  it('the redacted page keeps its size, rotation and crop', async () => {
+    const src = await makePdf([{ width: 300, height: 400, rotate: 90, cropBox: [10, 20, 100, 150] }])
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    const before = (await PDFDocument.load(src)).getPage(0)
+    const after = (await PDFDocument.load(bytes)).getPage(0)
+    expect(after.getRotation().angle).toBe(90)
+    expect(after.getCropBox()).toEqual(before.getCropBox())
+    expect(after.getMediaBox()).toEqual(before.getMediaBox())
+  })
+
+  it('keeps a size the page inherits from its parent', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([300, 400])
+    page.node.delete(PDFName.of('MediaBox'))
+    doc.catalog.Pages().set(PDFName.of('MediaBox'), doc.context.obj([0, 0, 300, 400]))
+    const src = await doc.save()
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    expect((await PDFDocument.load(bytes)).getPage(0).getSize()).toEqual({ width: 300, height: 400 })
+  })
+
+  it('removes every stream of the page and keeps a stream another page still uses', async () => {
+    const doc = await PDFDocument.create()
+    const ctx = doc.context
+    const own = ctx.register(ctx.stream('BT /F1 12 Tf 10 10 Td (SECRET-RAW) Tj ET'))
+    const shared = ctx.register(ctx.stream('BT /F1 12 Tf 10 50 Td (PUBLIC-SHARED) Tj ET'))
+    const sharedArray = ctx.register(ctx.obj([shared]))
+    doc.addPage([200, 200]).node.set(PDFName.of('Contents'), ctx.obj([own, shared]))
+    doc.addPage([200, 200]).node.set(PDFName.of('Contents'), sharedArray)
+    const src = await doc.save({ useObjectStreams: false })
+    expect(new TextDecoder('latin1').decode(src)).toContain('SECRET-RAW')
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    const raw = new TextDecoder('latin1').decode(bytes)
+    expect(raw).not.toContain('SECRET-')
+    expect(await allTextOf(bytes)).not.toContain('SECRET-')
+    expect(await pageContent(bytes, 1)).toBe(await pageContent(src, 1))
+  })
+
+  it('drops annotations from other apps on a redacted page, including their text', async () => {
     const src = await makePdf([{ width: 200, height: 200 }])
-    const box: Annotation = { id: 'x', page: 0, pageRotation: 0, color: { r: 0, g: 0, b: 0 }, opacity: 1, type: 'redact', rect }
-    await expect(exportPdf(src, [box])).rejects.toThrow(/redact/i)
+    const noted = (await exportPdf(src, [{ ...base, id: 'n', type: 'text', rect, text: 'SECRET-NOTE', fontSize: 12 }])).bytes
+    expect(await allTextOf(noted)).toContain('SECRET-NOTE')
+    const { bytes } = await exportPdf(noted, [box(0)], redacting(0))
+    expect(await allTextOf(bytes)).not.toContain('SECRET-NOTE')
+    expect((await readAnnots(bytes)).dicts).toEqual([])
+  })
+
+  it('drops rich text and popups of annotations on a redacted page', async () => {
+    const doc = await PDFDocument.create()
+    const ctx = doc.context
+    const page = doc.addPage([200, 200])
+    const popup = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Popup', Rect: [0, 0, 10, 10], Contents: PDFString.of('SECRET-POPUP') }))
+    const note = ctx.register(ctx.obj({
+      Type: 'Annot', Subtype: 'Text', Rect: [0, 0, 10, 10], Contents: PDFString.of('SECRET-TEXT'),
+      RC: PDFString.of('<body>SECRET-RICH</body>'), Popup: popup,
+    }))
+    page.node.set(PDFName.of('Annots'), ctx.obj([note, popup]))
+    const src = await doc.save()
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    expect(await allTextOf(bytes)).not.toContain('SECRET-')
+  })
+
+  it('drops form fields on a redacted page, including their values', async () => {
+    const doc = await PDFDocument.create()
+    const [p0, p1] = [doc.addPage([200, 200]), doc.addPage([200, 200])]
+    const form = doc.getForm()
+    const secret = form.createTextField('secret')
+    secret.setText('SECRET-FORM')
+    secret.addToPage(p0, { x: 10, y: 10, width: 150, height: 30 })
+    const kept = form.createTextField('kept')
+    kept.setText('PUBLIC-FORM')
+    kept.addToPage(p1, { x: 10, y: 10, width: 150, height: 30 })
+    // XFA keeps its own copy of the values, and the calculation order points at the fields. Added after
+    // a reload, because pdf-lib's form API drops XFA when it saves.
+    const reloaded = await PDFDocument.load(await doc.save())
+    const ctx = reloaded.context
+    const acroForm = reloaded.catalog.lookup(PDFName.of('AcroForm'), PDFDict)
+    acroForm.set(PDFName.of('XFA'), ctx.register(ctx.stream('<xfa:datasets><secret>SECRET-FORM-XFA</secret></xfa:datasets>')))
+    acroForm.set(PDFName.of('CO'), ctx.obj([secret.ref, kept.ref]))
+    const src = await reloaded.save()
+    expect(await allTextOf(src)).toContain('SECRET-FORM-XFA')
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    expect(await allTextOf(bytes)).not.toContain('SECRET-FORM')
+    const out = await PDFDocument.load(bytes)
+    expect(out.getForm().getFields().map((f) => f.getName())).toEqual(['kept'])
+    expect(out.getForm().getTextField('kept').getText()).toBe('PUBLIC-FORM')
+    const co = out.catalog.lookup(PDFName.of('AcroForm'), PDFDict).lookup(PDFName.of('CO'), PDFArray)
+    expect(co.asArray()).toEqual([out.getForm().getTextField('kept').ref])
+  })
+
+  it('keeps a field whose other widget is on a page that is not redacted', async () => {
+    const doc = await PDFDocument.create()
+    const [p0, p1] = [doc.addPage([200, 200]), doc.addPage([200, 200])]
+    const field = doc.getForm().createTextField('both')
+    field.setText('PUBLIC-BOTH')
+    field.addToPage(p0, { x: 10, y: 10, width: 150, height: 30 })
+    field.addToPage(p1, { x: 10, y: 10, width: 150, height: 30 })
+    const src = await doc.save()
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    const out = await PDFDocument.load(bytes)
+    const kept = out.getForm().getTextField('both')
+    expect(kept.getText()).toBe('PUBLIC-BOTH')
+    expect(kept.acroField.getWidgets()).toHaveLength(1)
+  })
+
+  it('drops the page thumbnail, metadata and private data', async () => {
+    const doc = await PDFDocument.create()
+    const ctx = doc.context
+    const page = doc.addPage([200, 200])
+    page.node.set(PDFName.of('Thumb'), ctx.register(ctx.stream('SECRET-THUMB')))
+    page.node.set(PDFName.of('Metadata'), ctx.register(ctx.stream('<x>SECRET-META</x>', { Type: 'Metadata', Subtype: 'XML' })))
+    page.node.set(PDFName.of('PieceInfo'), ctx.obj({ App: { Private: PDFString.of('SECRET-PIECE') } }))
+    const src = await doc.save()
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    expect(await allTextOf(bytes)).not.toContain('SECRET-')
+    const keys = (await PDFDocument.load(bytes)).getPage(0).node.keys().map((k) => k.decodeText())
+    expect(keys.sort()).toEqual(['Contents', 'MediaBox', 'Parent', 'Resources', 'Type'])
+  })
+
+  it('drops the tagged structure that describes a redacted page', async () => {
+    const doc = await PDFDocument.create()
+    const ctx = doc.context
+    const page = doc.addPage([200, 200])
+    const elem = ctx.register(ctx.obj({ Type: 'StructElem', S: 'P', Pg: page.ref, ActualText: PDFString.of('SECRET-TAG'), K: 0 }))
+    doc.catalog.set(PDFName.of('StructTreeRoot'), ctx.register(ctx.obj({ Type: 'StructTreeRoot', K: [elem] })))
+    doc.catalog.set(PDFName.of('MarkInfo'), ctx.obj({ Marked: true }))
+    const src = await doc.save()
+    const { bytes } = await exportPdf(src, [box(0)], redacting(0))
+    expect(await allTextOf(bytes)).not.toContain('SECRET-TAG')
+  })
+
+  it('keeps this app’s own edits on a redacted page', async () => {
+    const src = await makePdf([{ width: 200, height: 200 }])
+    const { bytes } = await exportPdf(src, [box(0), square], redacting(0))
+    expect((await readAnnots(bytes)).dicts.map(subtype)).toEqual(['Square'])
+    const flat = (await exportPdf(src, [box(0), square], { ...redacting(0), flatten: true })).bytes
+    expect((await readAnnots(flat)).dicts).toEqual([])
+    expect((await resourcesOf(flat)).subtypes.sort()).toEqual(['Form', 'Image'])
+  })
+
+  it('throws when a page has a box and no picture', async () => {
+    const src = await makePdf([{ width: 200, height: 200 }, { width: 200, height: 200 }])
+    await expect(exportPdf(src, [box(0)])).rejects.toThrow(/picture of page 1/)
+    await expect(exportPdf(src, [box(0), box(1)], redacting(0))).rejects.toThrow('Redaction needs a picture of page 2.')
+  })
+
+  it('redacts exactly the pages it has pictures for', async () => {
+    const src = await makePdf([{ width: 200, height: 200, label: 'SECRET-ONE' }])
+    const { bytes } = await exportPdf(src, [], redacting(0))
+    expect(await allTextOf(bytes)).not.toContain('SECRET-ONE')
+  })
+
+  it('throws for a picture with no visible area', async () => {
+    const src = await makePdf([{ width: 200, height: 200 }])
+    const flat: PageImage = { png, view: [0, 0, 200, 0] }
+    await expect(exportPdf(src, [box(0)], { redactedPages: new Map([[0, flat]]) })).rejects.toThrow('The picture of page 1 has no visible area.')
+  })
+
+  it('throws for a picture of a page the file does not have', async () => {
+    const src = await makePdf([{ width: 200, height: 200 }])
+    await expect(exportPdf(src, [box(3)], redacting(3))).rejects.toThrow('Page 4 does not exist in this document.')
   })
 })
